@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import { ThemeProvider } from "@/components/theme-provider";
 import { EngajaProvider } from "@/context/engaja-context";
 import { AppShell } from "@/components/app-shell";
 
@@ -15,9 +16,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Engaja Social — CRM & Automação Instagram, WhatsApp e Messenger",
+  title: "Engaja Social — Automação & CRM",
   description:
-    "Plataforma de automação conversacional, Flow Builder visual com IA, Live Chat unificado e CRM multicanal.",
+    "Plataforma de automação conversacional, fluxos inteligentes, atendimento unificado e gestão de contatos.",
 };
 
 export default function RootLayout({
@@ -28,12 +29,15 @@ export default function RootLayout({
   return (
     <html
       lang="pt-BR"
-      className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
+      suppressHydrationWarning
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full bg-[#09090b] text-zinc-100 selection:bg-indigo-500/30 selection:text-indigo-200">
-        <EngajaProvider>
-          <AppShell>{children}</AppShell>
-        </EngajaProvider>
+      <body className="min-h-full bg-[#f8fafc] text-zinc-950 selection:bg-indigo-500/20 selection:text-indigo-900 dark:bg-[#09090b] dark:text-zinc-100 dark:selection:bg-indigo-500/30 dark:selection:text-indigo-200">
+        <ThemeProvider>
+          <EngajaProvider>
+            <AppShell>{children}</AppShell>
+          </EngajaProvider>
+        </ThemeProvider>
       </body>
     </html>
   );

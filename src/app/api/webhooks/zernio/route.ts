@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { db } from "@/prisma/db";
+import { runMatchingAutomationFlows } from "@/lib/flow-engine";
 
 function verifyZernioSignature(rawBody: string, headerSig: string | null) {
   const secret = process.env.ZERNIO_WEBHOOK_SECRET;
@@ -18,9 +20,17 @@ function verifyZernioSignature(rawBody: string, headerSig: string | null) {
   return crypto.timingSafeEqual(sigBuf, expBuf);
 }
 
+function normalizePlatform(platform?: string): "instagram" | "whatsapp" | "messenger" {
+  const p = (platform || "instagram").toLowerCase();
+  if (p.includes("whatsapp")) return "whatsapp";
+  if (p.includes("facebook") || p.includes("messenger")) return "messenger";
+  return "instagram";
+}
+
 /**
  * Zernio Unified Webhook Receiver
- * Recebe eventos normalizados de Instagram (DM/Comentários), WhatsApp e Messenger
+ * Recebe eventos normalizados de Instagram (DM/Comentários), WhatsApp e Messenger,
+ * persiste no Neon e dispara fluxos de automação ativos.
  */
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
@@ -34,20 +44,157 @@ export async function POST(request: NextRequest) {
 
   try {
     const event = JSON.parse(rawBody);
-    const eventType = event.type || event.event || "unknown";
-    const platform = event.platform || event.data?.platform || "unknown";
+    const eventType = String(event.type || event.event || "unknown");
+    const data = event.data || event;
+    const channel = normalizePlatform(event.platform || data?.platform);
 
-    console.info(
-      `[Zernio Webhook] event=${eventType} platform=${platform}`
-    );
+    const log = await db.orm.public.WebhookLog.create({
+      channel,
+      eventType,
+      payloadJson: rawBody,
+      processed: false,
+    });
+
+    const isOutgoing =
+      data?.direction === "outgoing" ||
+      eventType.includes("sent") ||
+      data?.isEcho === true;
+
+    const incomingText = String(
+      data?.message || data?.text || data?.comment?.text || ""
+    ).trim();
+
+    let flowResult: { matchedFlowId: string | null; actionsExecuted: number } = {
+      matchedFlowId: null,
+      actionsExecuted: 0,
+    };
+
+    if (!isOutgoing && (incomingText || data?.conversationId)) {
+      const participantId = String(
+        data?.senderId ||
+          data?.participantId ||
+          data?.from?.id ||
+          data?.authorId ||
+          `ext-${Date.now()}`
+      );
+      const handleRaw = String(
+        data?.senderUsername ||
+          data?.participantUsername ||
+          data?.from?.username ||
+          participantId
+      );
+      const handle = handleRaw.startsWith("@") ? handleRaw : `@${handleRaw}`;
+      const name = String(
+        data?.senderName ||
+          data?.participantName ||
+          data?.from?.name ||
+          handleRaw
+      );
+
+      let contact = await db.orm.public.Contact.where({
+        externalId: participantId,
+      }).first();
+
+      if (!contact) {
+        contact = await db.orm.public.Contact.create({
+          name,
+          handle,
+          channel,
+          externalId: participantId,
+          status: "lead",
+          tags: [channel],
+          customFieldsJson: "{}",
+          automationPaused: false,
+          leadScore: 60,
+          lastInteraction: new Date(),
+        });
+      } else {
+        contact =
+          (await db.orm.public.Contact.where({ id: contact.id }).update({
+            lastInteraction: new Date(),
+          })) || contact;
+      }
+
+      const extConvId = data?.conversationId ? String(data.conversationId) : null;
+      let conv = extConvId
+        ? await db.orm.public.Conversation.where({ externalId: extConvId }).first()
+        : await db.orm.public.Conversation.where({ contactId: contact.id }).first();
+
+      if (!conv) {
+        conv = await db.orm.public.Conversation.create({
+          contactId: contact.id,
+          externalId: extConvId,
+          accountId: data?.accountId ? String(data.accountId) : null,
+          channel,
+          unreadCount: 1,
+          automationPaused: false,
+          window24hOpen: true,
+          lastMessagePreview: incomingText || "[Nova mensagem]",
+        });
+      } else {
+        conv =
+          (await db.orm.public.Conversation.where({ id: conv.id }).update({
+            unreadCount: conv.unreadCount + 1,
+            lastMessagePreview: incomingText || conv.lastMessagePreview,
+          })) || conv;
+      }
+
+      const extMsgId = data?.id || data?.messageId ? String(data.id || data.messageId) : null;
+      const existingMsg = extMsgId
+        ? await db.orm.public.Message.where({ externalId: extMsgId }).first()
+        : null;
+
+      if (!existingMsg && incomingText) {
+        await db.orm.public.Message.create({
+          conversationId: conv.id,
+          externalId: extMsgId,
+          sender: "contact",
+          content: incomingText,
+          type: "text",
+          metadataJson: JSON.stringify({
+            sentAt: data?.sentAt || data?.createdAt || new Date().toISOString(),
+            storyReply: data?.storyReply,
+          }),
+        });
+      }
+
+      const isComment = eventType.includes("comment");
+      const isStoryReply = Boolean(data?.storyReply) || eventType.includes("story");
+      const triggerType =
+        channel === "whatsapp"
+          ? "wa_message"
+          : channel === "messenger"
+          ? "msg_keyword"
+          : isComment
+          ? "ig_comment"
+          : isStoryReply
+          ? "ig_story_reply"
+          : "ig_dm";
+
+      flowResult = await runMatchingAutomationFlows({
+        channel,
+        triggerType,
+        incomingText,
+        conversationId: conv.id,
+        externalConversationId: extConvId,
+        contactId: contact.id,
+        commentId: data?.commentId ? String(data.commentId) : undefined,
+      });
+    }
+
+    await db.orm.public.WebhookLog.where({ id: log.id }).update({
+      processed: true,
+    });
 
     return NextResponse.json({
       received: true,
       event: eventType,
-      platform,
+      platform: channel,
+      ...flowResult,
     });
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  } catch (err) {
+    console.error("[Zernio Webhook] Error:", err);
+    return NextResponse.json({ error: "Invalid JSON or processing error" }, { status: 400 });
   }
 }
 

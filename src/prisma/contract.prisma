@@ -15,6 +15,7 @@ model Contact {
   id               String         @id @onCreate(cuid(2))
   name             String
   handle           String
+  avatarUrl        String?
   phone            String?
   email            String?
   channel          String         // "instagram" | "whatsapp" | "messenger"
@@ -32,22 +33,26 @@ model Contact {
 }
 
 model Conversation {
-  id               String    @id @onCreate(cuid(2))
-  contact          Contact   @relation(fields: [contactId], references: [id])
-  contactId        String
-  channel          String
-  unreadCount      Int       @default(0)
-  automationPaused Boolean   @default(false)
-  window24hOpen    Boolean   @default(true)
-  messages         Message[]
-  createdAt        DateTime  @default(now()) @onCreate(now())
-  updatedAt        temporal.UpdatedAt
+  id                 String    @id @onCreate(cuid(2))
+  contact            Contact   @relation(fields: [contactId], references: [id])
+  contactId          String
+  externalId         String?   @unique
+  accountId          String?
+  channel            String
+  unreadCount        Int       @default(0)
+  automationPaused   Boolean   @default(false)
+  window24hOpen      Boolean   @default(true)
+  lastMessagePreview String?
+  messages           Message[]
+  createdAt          DateTime  @default(now()) @onCreate(now())
+  updatedAt          temporal.UpdatedAt
 }
 
 model Message {
   id             String       @id @onCreate(cuid(2))
   conversation   Conversation @relation(fields: [conversationId], references: [id])
   conversationId String
+  externalId     String?      @unique
   sender         String       // "contact" | "bot" | "agent"
   content        String
   type           String       @default("text")

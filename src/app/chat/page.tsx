@@ -1,27 +1,40 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Search,
   Send,
   PauseCircle,
   PlayCircle,
-  Bot,
+  Sparkles,
   User,
   Tag,
   Phone,
   Mail,
   Clock,
+  MessageSquareText,
+  RefreshCw,
 } from "lucide-react";
 import { useEngaja } from "@/context/engaja-context";
 import { ChannelBadge } from "@/components/channel-badge";
 import { ChannelType } from "@/types/engaja";
 import { cn } from "@/lib/utils";
 
+const CHANNEL_LABELS: Record<ChannelType | "all", string> = {
+  all: "Todos",
+  instagram: "Instagram",
+  whatsapp: "WhatsApp",
+  messenger: "Messenger",
+};
+
 export default function LiveChatPage() {
   const {
     conversations,
     contacts,
+    isLoading,
+    syncing,
+    syncZernio,
+    loadConversationMessages,
     sendMessage,
     toggleAutomationPause,
     addTagToContact,
@@ -29,11 +42,10 @@ export default function LiveChatPage() {
 
   const [channelFilter, setChannelFilter] = useState<ChannelType | "all">("all");
   const [search, setSearch] = useState("");
-  const [selectedConvId, setSelectedConvId] = useState<string>(
-    conversations[0]?.id || ""
-  );
+  const [selectedConvId, setSelectedConvId] = useState<string>("");
   const [draft, setDraft] = useState("");
   const [newTag, setNewTag] = useState("");
+  const [sendFeedback, setSendFeedback] = useState<string | null>(null);
 
   const filteredConversations = useMemo(() => {
     return conversations.filter((conv) => {
@@ -53,11 +65,25 @@ export default function LiveChatPage() {
     conversations.find((c) => c.id === selectedConvId) || filteredConversations[0];
   const activeContact = contacts.find((c) => c.id === activeConv?.contactId);
 
-  const handleSend = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (activeConv?.id) {
+      void loadConversationMessages(activeConv.id);
+    }
+  }, [activeConv?.id, loadConversationMessages]);
+
+  const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeConv || !draft.trim()) return;
-    sendMessage(activeConv.id, draft.trim(), "agent");
+    const text = draft.trim();
     setDraft("");
+    setSendFeedback(null);
+    const result = await sendMessage(activeConv.id, text, "agent");
+    if (result.error) {
+      setSendFeedback(`Aviso: ${result.error}`);
+    } else if (result.zernioSent) {
+      setSendFeedback("Enviado para o Instagram via Zernio");
+      setTimeout(() => setSendFeedback(null), 3000);
+    }
   };
 
   const handleAddTag = (e: React.FormEvent) => {
@@ -68,24 +94,38 @@ export default function LiveChatPage() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-1px)] overflow-hidden">
+    <div className="flex h-[calc(100vh-1px)] overflow-hidden bg-zinc-50 dark:bg-[#09090b]">
       {/* Left: Conversation List */}
-      <div className="flex w-80 shrink-0 flex-col border-r border-white/[0.08] bg-[#0c0c0f]">
-        <div className="border-b border-white/[0.08] p-4">
-          <h1 className="text-base font-semibold text-white">
-            Live Chat Unificado
-          </h1>
+      <div className="flex w-80 shrink-0 flex-col border-r border-zinc-200 bg-white dark:border-white/[0.08] dark:bg-[#0c0c0f]">
+        <div className="border-b border-zinc-200 p-4 dark:border-white/[0.08]">
+          <div className="flex items-center justify-between gap-2">
+            <h1 className="text-base font-semibold text-zinc-900 dark:text-white">
+              Atendimento
+            </h1>
+            <button
+              type="button"
+              onClick={() => void syncZernio()}
+              disabled={syncing}
+              title="Sincronizar conversas reais do Zernio"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-zinc-200 dark:hover:bg-white/[0.08]"
+            >
+              <RefreshCw
+                className={cn("h-3 w-3", syncing && "animate-spin")}
+              />
+              {syncing ? "Sincronizando..." : "Sincronizar"}
+            </button>
+          </div>
           <div className="relative mt-3">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
+            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar conversa ou @..."
-              className="w-full rounded-lg border border-white/[0.08] bg-black/40 py-2 pl-8 pr-3 text-xs text-white placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
+              placeholder="Buscar conversa ou contato..."
+              className="w-full rounded-lg border border-zinc-200 bg-zinc-50 py-2 pl-8 pr-3 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.08] dark:bg-black/40 dark:text-white dark:placeholder:text-zinc-500"
             />
           </div>
-          <div className="mt-2.5 flex gap-1.5">
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
             {(["all", "instagram", "whatsapp", "messenger"] as const).map((ch) => (
               <button
                 key={ch}
@@ -94,90 +134,115 @@ export default function LiveChatPage() {
                   "rounded-md px-2 py-1 text-[11px] font-medium transition",
                   channelFilter === ch
                     ? "bg-indigo-600 text-white"
-                    : "bg-white/[0.04] text-zinc-400 hover:text-white"
+                    : "bg-zinc-100 text-zinc-600 hover:text-zinc-900 dark:bg-white/[0.04] dark:text-zinc-400 dark:hover:text-white"
                 )}
               >
-                {ch === "all" ? "Todos" : ch}
+                {CHANNEL_LABELS[ch]}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-white/[0.05]">
-          {filteredConversations.map((conv) => {
-            const contact = contacts.find((c) => c.id === conv.contactId);
-            const selected = conv.id === activeConv?.id;
-            return (
-              <button
-                key={conv.id}
-                onClick={() => setSelectedConvId(conv.id)}
-                className={cn(
-                  "flex w-full flex-col gap-1.5 px-4 py-3 text-left transition",
-                  selected ? "bg-white/[0.06]" : "hover:bg-white/[0.03]"
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-medium text-white">
-                    {contact?.name || "Contato"}
-                  </span>
-                  <span className="text-[11px] text-zinc-500">
-                    {conv.updatedAt}
-                  </span>
-                </div>
-                <p className="truncate text-xs text-zinc-400">
-                  {conv.lastMessagePreview}
-                </p>
-                <div className="mt-0.5 flex items-center justify-between">
-                  <ChannelBadge channel={conv.channel} />
-                  {conv.automationPaused && (
-                    <span className="text-[10px] font-medium text-amber-400">
-                      Bot Pausado
-                    </span>
+        <div className="flex-1 divide-y divide-zinc-100 overflow-y-auto dark:divide-white/[0.05]">
+          {isLoading ? (
+            <div className="space-y-3 p-4">
+              {[1, 2, 3].map((i) => (
+                <div
+                  key={i}
+                  className="h-16 animate-pulse rounded-xl bg-zinc-100 dark:bg-white/[0.04]"
+                />
+              ))}
+            </div>
+          ) : filteredConversations.length > 0 ? (
+            filteredConversations.map((conv) => {
+              const contact = contacts.find((c) => c.id === conv.contactId);
+              const selected = conv.id === activeConv?.id;
+              return (
+                <button
+                  key={conv.id}
+                  onClick={() => setSelectedConvId(conv.id)}
+                  className={cn(
+                    "flex w-full flex-col gap-1.5 px-4 py-3 text-left transition",
+                    selected
+                      ? "bg-indigo-50/70 dark:bg-white/[0.06]"
+                      : "hover:bg-zinc-50 dark:hover:bg-white/[0.03]"
                   )}
-                </div>
-              </button>
-            );
-          })}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-sm font-medium text-zinc-900 dark:text-white">
+                      {contact?.name || "Contato"}
+                    </span>
+                    <span className="text-[11px] text-zinc-500">
+                      {conv.updatedAt}
+                    </span>
+                  </div>
+                  <p className="truncate text-xs text-zinc-600 dark:text-zinc-400">
+                    {conv.lastMessagePreview}
+                  </p>
+                  <div className="mt-0.5 flex items-center justify-between">
+                    <ChannelBadge channel={conv.channel} />
+                    {conv.automationPaused && (
+                      <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                        Automação pausada
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })
+          ) : (
+            <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+              <MessageSquareText className="h-8 w-8 text-zinc-300 dark:text-zinc-700" />
+              <p className="mt-3 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Nenhuma conversa encontrada
+              </p>
+              <p className="mt-1 text-[11px] text-zinc-500">
+                As mensagens recebidas nos seus canais aparecerão aqui.
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Center: Thread */}
-      <div className="flex flex-1 flex-col bg-[#09090b]">
+      <div className="flex flex-1 flex-col bg-zinc-50 dark:bg-[#09090b]">
         {activeConv && activeContact ? (
           <>
             {/* Thread Header */}
-            <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0c0c0f] px-5 py-3">
+            <div className="flex items-center justify-between border-b border-zinc-200 bg-white px-5 py-3 dark:border-white/[0.08] dark:bg-[#0c0c0f]">
               <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-500/20 text-xs font-semibold text-indigo-300">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
                   {activeContact.name.slice(0, 2).toUpperCase()}
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
-                    <h2 className="text-sm font-semibold text-white">
+                    <h2 className="text-sm font-semibold text-zinc-900 dark:text-white">
                       {activeContact.name}
                     </h2>
                     <ChannelBadge channel={activeConv.channel} />
                   </div>
-                  <p className="text-xs text-zinc-400">{activeContact.handle}</p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    {activeContact.handle}
+                  </p>
                 </div>
               </div>
 
               <div className="flex items-center gap-2.5">
-                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300">
-                  <Clock className="h-3 w-3" /> Janela 24h aberta
+                <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300">
+                  <Clock className="h-3 w-3" /> Conversa ativa
                 </span>
                 <button
                   onClick={() => toggleAutomationPause(activeConv.id)}
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition",
                     activeConv.automationPaused
-                      ? "border-amber-500/30 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
-                      : "border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.08]"
+                      ? "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
+                      : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-zinc-200 dark:hover:bg-white/[0.08]"
                   )}
                 >
                   {activeConv.automationPaused ? (
                     <>
-                      <PlayCircle className="h-3.5 w-3.5" /> Retomar Bot
+                      <PlayCircle className="h-3.5 w-3.5" /> Retomar Automação
                     </>
                   ) : (
                     <>
@@ -202,18 +267,18 @@ export default function LiveChatPage() {
                   >
                     <div
                       className={cn(
-                        "max-w-md rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
+                        "max-w-md rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-xs",
                         isIncoming
-                          ? "border border-white/[0.08] bg-[#141418] text-zinc-100"
+                          ? "border border-zinc-200 bg-white text-zinc-800 dark:border-white/[0.08] dark:bg-[#141418] dark:text-zinc-100"
                           : msg.sender === "bot"
-                          ? "border border-indigo-500/25 bg-indigo-600/20 text-indigo-100"
+                          ? "border border-indigo-200 bg-indigo-50 text-indigo-950 dark:border-indigo-500/25 dark:bg-indigo-600/20 dark:text-indigo-100"
                           : "bg-indigo-600 text-white"
                       )}
                     >
                       <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium opacity-75">
                         {msg.sender === "bot" ? (
                           <>
-                            <Bot className="h-3 w-3" /> Automação
+                            <Sparkles className="h-3 w-3" /> Automação
                           </>
                         ) : msg.sender === "agent" ? (
                           <>
@@ -234,20 +299,25 @@ export default function LiveChatPage() {
             {/* Composer */}
             <form
               onSubmit={handleSend}
-              className="border-t border-white/[0.08] bg-[#0c0c0f] p-4 pb-20"
+              className="border-t border-zinc-200 bg-white p-4 pb-20 dark:border-white/[0.08] dark:bg-[#0c0c0f]"
             >
+              {sendFeedback && (
+                <p className="mb-2 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+                  {sendFeedback}
+                </p>
+              )}
               <div className="flex items-center gap-2">
                 <input
                   type="text"
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
-                  placeholder="Digite uma resposta humana (pausa o fluxo automaticamente)..."
-                  className="flex-1 rounded-xl border border-white/[0.1] bg-black/40 px-4 py-2.5 text-sm text-white placeholder:text-zinc-500 focus:border-indigo-500 focus:outline-none"
+                  placeholder="Digite uma resposta para o cliente..."
+                  className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white dark:placeholder:text-zinc-500"
                 />
                 <button
                   type="submit"
                   disabled={!draft.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40"
                 >
                   Enviar <Send className="h-3.5 w-3.5" />
                 </button>
@@ -255,48 +325,78 @@ export default function LiveChatPage() {
             </form>
           </>
         ) : (
-          <div className="flex flex-1 items-center justify-center text-sm text-zinc-500">
-            Selecione uma conversa para visualizar
+          <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
+              <MessageSquareText className="h-6 w-6" />
+            </div>
+            <h2 className="mt-4 text-sm font-semibold text-zinc-900 dark:text-white">
+              {conversations.length === 0
+                ? "Nenhuma conversa por aqui ainda"
+                : "Selecione uma conversa"}
+            </h2>
+            <p className="mt-1 max-w-sm text-xs text-zinc-500 dark:text-zinc-400">
+              {conversations.length === 0
+                ? "Clique abaixo para importar suas conversas reais do @resumeai.raphael via Zernio para o Neon."
+                : "Escolha um contato na lista ao lado para visualizar o histórico e responder."}
+            </p>
+            {conversations.length === 0 && (
+              <button
+                type="button"
+                onClick={() => void syncZernio()}
+                disabled={syncing}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={cn("h-3.5 w-3.5", syncing && "animate-spin")}
+                />
+                {syncing
+                  ? "Sincronizando @resumeai.raphael..."
+                  : "Sincronizar @resumeai.raphael"}
+              </button>
+            )}
           </div>
         )}
       </div>
 
       {/* Right: Contact CRM Sidebar */}
       {activeContact && (
-        <div className="hidden w-72 shrink-0 flex-col border-l border-white/[0.08] bg-[#0c0c0f] p-4 xl:flex">
+        <div className="hidden w-72 shrink-0 flex-col border-l border-zinc-200 bg-white p-4 dark:border-white/[0.08] dark:bg-[#0c0c0f] xl:flex">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            Dados do CRM
+            Perfil do Contato
           </p>
           <div className="mt-4 space-y-3 text-xs">
-            <div className="rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
-              <p className="text-zinc-400">Lead Score</p>
-              <p className="mt-1 text-lg font-semibold text-emerald-400">
+            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
+              <p className="text-zinc-500 dark:text-zinc-400">
+                Pontuação de Interesse
+              </p>
+              <p className="mt-1 text-lg font-semibold text-emerald-600 dark:text-emerald-400">
                 {activeContact.leadScore}/100
               </p>
             </div>
 
-            <div className="space-y-2 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
-              <div className="flex items-center gap-2 text-zinc-300">
-                <Phone className="h-3.5 w-3.5 text-zinc-500" />
-                <span>{activeContact.phone || "Não coletado"}</span>
+            <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
+              <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-300">
+                <Phone className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
+                <span>{activeContact.phone || "Não informado"}</span>
               </div>
-              <div className="flex items-center gap-2 text-zinc-300">
-                <Mail className="h-3.5 w-3.5 text-zinc-500" />
+              <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-300">
+                <Mail className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
                 <span className="truncate">
-                  {activeContact.email || "Não coletado"}
+                  {activeContact.email || "Não informado"}
                 </span>
               </div>
             </div>
 
             <div>
-              <p className="mb-2 flex items-center gap-1.5 font-medium text-zinc-300">
-                <Tag className="h-3.5 w-3.5 text-indigo-400" /> Tags
+              <p className="mb-2 flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300">
+                <Tag className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />{" "}
+                Etiquetas
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {activeContact.tags.map((t) => (
                   <span
                     key={t}
-                    className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300"
+                    className="rounded-md border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-300"
                   >
                     #{t}
                   </span>
@@ -307,12 +407,12 @@ export default function LiveChatPage() {
                   type="text"
                   value={newTag}
                   onChange={(e) => setNewTag(e.target.value)}
-                  placeholder="Nova tag..."
-                  className="flex-1 rounded-lg border border-white/[0.08] bg-black/40 px-2.5 py-1 text-xs text-white focus:border-indigo-500 focus:outline-none"
+                  placeholder="Nova etiqueta..."
+                  className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.08] dark:bg-black/40 dark:text-white"
                 />
                 <button
                   type="submit"
-                  className="rounded-lg bg-white/[0.08] px-2.5 py-1 text-xs text-white hover:bg-white/[0.14]"
+                  className="rounded-lg bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-200 dark:bg-white/[0.08] dark:text-white dark:hover:bg-white/[0.14]"
                 >
                   +
                 </button>

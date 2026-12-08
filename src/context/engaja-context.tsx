@@ -1,6 +1,13 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   AutomationFlow,
   ChannelConnection,
@@ -10,20 +17,38 @@ import {
   Conversation,
   OnboardingMission,
 } from "@/types/engaja";
-import {
-  INITIAL_CHANNELS,
-  INITIAL_CONTACTS,
-  INITIAL_CONVERSATIONS,
-  INITIAL_FLOWS,
-  INITIAL_MISSIONS,
-} from "@/lib/mock-data";
+import { INITIAL_MISSIONS } from "@/lib/mock-data";
+
+export interface ConnectedAccount {
+  id: string;
+  platform: string;
+  channel: ChannelType | "other";
+  name: string;
+  username: string;
+  avatarUrl?: string;
+  connected: boolean;
+  statusLabel: string;
+}
 
 interface EngajaContextValue {
   channels: ChannelConnection[];
+  connectedAccounts: ConnectedAccount[];
   contacts: Contact[];
   conversations: Conversation[];
   flows: AutomationFlow[];
   missions: OnboardingMission[];
+  isLoading: boolean;
+  accountsLoading: boolean;
+  syncing: boolean;
+  refreshAccounts: () => Promise<void>;
+  refreshAll: () => Promise<void>;
+  syncZernio: () => Promise<{
+    ok: boolean;
+    error?: string;
+    conversationsSynced?: number;
+    messagesSynced?: number;
+  }>;
+  loadConversationMessages: (conversationId: string) => Promise<void>;
   toggleChannelConnection: (channel: ChannelType, accountName?: string) => void;
   toggleFlowActive: (flowId: string) => void;
   saveFlow: (flow: AutomationFlow) => void;
@@ -33,95 +58,525 @@ interface EngajaContextValue {
     channel: ChannelType | "multichannel",
     triggerType: AutomationFlow["triggerType"]
   ) => AutomationFlow;
-  sendMessage: (conversationId: string, content: string, sender?: "agent" | "bot") => void;
+  sendMessage: (
+    conversationId: string,
+    content: string,
+    sender?: "agent" | "bot"
+  ) => Promise<{ ok: boolean; zernioSent?: boolean; error?: string }>;
   toggleAutomationPause: (conversationId: string) => void;
-  addContact: (contact: Omit<Contact, "id" | "createdAt" | "lastInteractionAt">) => void;
+  addContact: (
+    contact: Omit<Contact, "id" | "createdAt" | "lastInteractionAt">
+  ) => void;
   updateContactStatus: (contactId: string, status: ContactStatus) => void;
   addTagToContact: (contactId: string, tag: string) => void;
 }
 
 const EngajaContext = createContext<EngajaContextValue | null>(null);
 
-const STORAGE_KEY = "engaja_social_state_v1";
+function safeJsonParse<T>(value: unknown, fallback: T): T {
+  if (typeof value !== "string") {
+    return (value as T) ?? fallback;
+  }
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function formatShortTime(value?: string | Date | null): string {
+  if (!value) return "Agora";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+function normalizeChannel(platform?: string): ChannelType | "other" {
+  const p = (platform || "").toLowerCase();
+  if (p.includes("insta")) return "instagram";
+  if (p.includes("whats")) return "whatsapp";
+  if (p.includes("messenger") || p === "facebook" || p === "fb") {
+    return "messenger";
+  }
+  return "other";
+}
+
+function normalizeZernioAccount(raw: Record<string, unknown>): ConnectedAccount {
+  const id = String(raw.id || raw._id || raw.accountId || `acc-${Math.random()}`);
+  const platform = String(
+    raw.platform || raw.provider || raw.channel || raw.type || "instagram"
+  ).toLowerCase();
+  const rawUsername = String(
+    raw.username || raw.handle || raw.screenName || raw.accountName || ""
+  ).trim();
+  const displayName = String(
+    raw.displayName || raw.name || raw.title || rawUsername || "Conta Conectada"
+  ).trim();
+  const username = rawUsername
+    ? rawUsername.startsWith("@") || rawUsername.startsWith("+")
+      ? rawUsername
+      : `@${rawUsername}`
+    : displayName;
+  const avatarUrl =
+    typeof raw.profilePicture === "string"
+      ? raw.profilePicture
+      : typeof raw.avatarUrl === "string"
+      ? raw.avatarUrl
+      : typeof raw.avatar === "string"
+      ? raw.avatar
+      : typeof raw.picture === "string"
+      ? raw.picture
+      : undefined;
+
+  const isActive =
+    raw.isActive !== false &&
+    raw.connected !== false &&
+    raw.status !== "disconnected" &&
+    raw.status !== "inactive";
+
+  return {
+    id,
+    platform,
+    channel: normalizeChannel(platform),
+    name: displayName,
+    username,
+    avatarUrl,
+    connected: isActive,
+    statusLabel: isActive ? "Conectado" : "Desconectado",
+  };
+}
+
+function normalizeFlow(raw: Record<string, unknown>): AutomationFlow {
+  const nodes = Array.isArray(raw.nodes)
+    ? raw.nodes
+    : safeJsonParse(raw.nodesJson, []);
+  const edges = Array.isArray(raw.edges)
+    ? raw.edges
+    : safeJsonParse(raw.edgesJson, []);
+
+  return {
+    id: String(raw.id),
+    name: String(raw.name || "Fluxo sem nome"),
+    description: String(raw.description || ""),
+    channel: (raw.channel as ChannelType | "multichannel") || "instagram",
+    triggerType:
+      (raw.triggerType as AutomationFlow["triggerType"]) || "ig_comment",
+    keywords: Array.isArray(raw.keywords) ? (raw.keywords as string[]) : [],
+    active: Boolean(raw.active),
+    executions: Number(raw.executions || 0),
+    linkClicks: Number(raw.linkClicks || 0),
+    leadsCaptured: Number(raw.leadsCaptured || 0),
+    updatedAt: raw.updatedAt ? formatShortTime(String(raw.updatedAt)) : "Agora",
+    nodes: nodes as AutomationFlow["nodes"],
+    edges: edges as AutomationFlow["edges"],
+  };
+}
+
+function normalizeContact(raw: Record<string, unknown>): Contact {
+  const customFields =
+    raw.customFields && typeof raw.customFields === "object"
+      ? (raw.customFields as Record<string, string>)
+      : safeJsonParse<Record<string, string>>(raw.customFieldsJson, {});
+
+  return {
+    id: String(raw.id),
+    name: String(raw.name || "Sem nome"),
+    handle: String(raw.handle || ""),
+    phone: raw.phone ? String(raw.phone) : undefined,
+    email: raw.email ? String(raw.email) : undefined,
+    channel: (raw.channel as ChannelType) || "instagram",
+    status: (raw.status as ContactStatus) || "lead",
+    tags: Array.isArray(raw.tags) ? (raw.tags as string[]) : [],
+    customFields,
+    automationPaused: Boolean(raw.automationPaused),
+    leadScore: Number(raw.leadScore || 0),
+    lastInteractionAt: raw.lastInteractionAt
+      ? String(raw.lastInteractionAt)
+      : raw.lastInteraction
+      ? formatShortTime(String(raw.lastInteraction))
+      : "Agora",
+    createdAt: raw.createdAt
+      ? String(raw.createdAt).slice(0, 10)
+      : new Date().toISOString().slice(0, 10),
+    notes: raw.notes ? String(raw.notes) : undefined,
+  };
+}
+
+function normalizeConversation(raw: Record<string, unknown>): Conversation {
+  const rawMessages = Array.isArray(raw.messages)
+    ? (raw.messages as Record<string, unknown>[])
+    : [];
+
+  const messages = rawMessages.map((m) => {
+    const metadata =
+      m.metadata && typeof m.metadata === "object"
+        ? (m.metadata as Conversation["messages"][number]["metadata"] & {
+            sentAt?: string;
+          })
+        : safeJsonParse<
+            (Conversation["messages"][number]["metadata"] & {
+              sentAt?: string;
+            }) | undefined
+          >(m.metadataJson, undefined);
+
+    return {
+      id: String(m.id),
+      conversationId: String(m.conversationId || raw.id),
+      sender: (m.sender as "contact" | "bot" | "agent") || "contact",
+      content: String(m.content || ""),
+      type:
+        (m.type as "text" | "image" | "audio" | "card" | "button_reply") ||
+        "text",
+      timestamp: m.timestamp
+        ? String(m.timestamp)
+        : formatShortTime(
+            metadata?.sentAt || (m.createdAt ? String(m.createdAt) : undefined)
+          ),
+      metadata,
+    };
+  });
+
+  const lastMsg = messages[messages.length - 1];
+
+  return {
+    id: String(raw.id),
+    contactId: String(raw.contactId || (raw.contact as Record<string, unknown>)?.id || ""),
+    channel: (raw.channel as ChannelType) || "instagram",
+    unreadCount: Number(raw.unreadCount || 0),
+    automationPaused: Boolean(raw.automationPaused),
+    window24hOpen: raw.window24hOpen !== false,
+    lastMessagePreview: String(
+      raw.lastMessagePreview || lastMsg?.content || "Sem mensagens"
+    ),
+    updatedAt: raw.updatedAt
+      ? formatShortTime(String(raw.updatedAt))
+      : lastMsg?.timestamp || "Agora",
+    messages,
+  };
+}
 
 export function EngajaProvider({ children }: { children: React.ReactNode }) {
-  const [channels, setChannels] = useState<ChannelConnection[]>(INITIAL_CHANNELS);
-  const [contacts, setContacts] = useState<Contact[]>(INITIAL_CONTACTS);
-  const [conversations, setConversations] = useState<Conversation[]>(INITIAL_CONVERSATIONS);
-  const [flows, setFlows] = useState<AutomationFlow[]>(INITIAL_FLOWS);
-  const [missions] = useState<OnboardingMission[]>(INITIAL_MISSIONS);
-  const [hydrated, setHydrated] = useState(false);
+  const [connectedAccounts, setConnectedAccounts] = useState<ConnectedAccount[]>(
+    []
+  );
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [flows, setFlows] = useState<AutomationFlow[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [accountsLoading, setAccountsLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
 
-  useEffect(() => {
+  const fetchAccounts = useCallback(async () => {
+    setAccountsLoading(true);
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed.channels) setChannels(parsed.channels);
-        if (parsed.contacts) setContacts(parsed.contacts);
-        if (parsed.conversations) setConversations(parsed.conversations);
-        if (parsed.flows) setFlows(parsed.flows);
-      }
+      const res = await fetch("/api/zernio/accounts", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rawList = Array.isArray(data.accounts)
+        ? data.accounts
+        : Array.isArray(data)
+        ? data
+        : [];
+      setConnectedAccounts(
+        rawList.map((item: Record<string, unknown>) =>
+          normalizeZernioAccount(item)
+        )
+      );
     } catch {
-      // ignore corrupted storage
+      // Keep current accounts on transient network error
     } finally {
-      setHydrated(true);
+      setAccountsLoading(false);
     }
   }, []);
 
-  useEffect(() => {
-    if (!hydrated) return;
+  const loadInitialData = useCallback(async () => {
     try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ channels, contacts, conversations, flows })
+      const [flowsRes, contactsRes, convsRes, accountsRes] =
+        await Promise.allSettled([
+          fetch("/api/flows", { cache: "no-store" }),
+          fetch("/api/contacts", { cache: "no-store" }),
+          fetch("/api/conversations", { cache: "no-store" }),
+          fetch("/api/zernio/accounts", { cache: "no-store" }),
+        ]);
+
+      if (flowsRes.status === "fulfilled" && flowsRes.value.ok) {
+        const data = await flowsRes.value.json();
+        const list = Array.isArray(data.flows)
+          ? data.flows
+          : Array.isArray(data)
+          ? data
+          : [];
+        setFlows(list.map((f: Record<string, unknown>) => normalizeFlow(f)));
+      }
+
+      if (contactsRes.status === "fulfilled" && contactsRes.value.ok) {
+        const data = await contactsRes.value.json();
+        const list = Array.isArray(data.contacts)
+          ? data.contacts
+          : Array.isArray(data)
+          ? data
+          : [];
+        setContacts(
+          list.map((c: Record<string, unknown>) => normalizeContact(c))
+        );
+      }
+
+      if (convsRes.status === "fulfilled" && convsRes.value.ok) {
+        const data = await convsRes.value.json();
+        const list = Array.isArray(data.conversations)
+          ? data.conversations
+          : Array.isArray(data)
+          ? data
+          : [];
+        setConversations(
+          list.map((c: Record<string, unknown>) => normalizeConversation(c))
+        );
+      }
+
+      if (accountsRes.status === "fulfilled" && accountsRes.value.ok) {
+        const data = await accountsRes.value.json();
+        const list = Array.isArray(data.accounts)
+          ? data.accounts
+          : Array.isArray(data)
+          ? data
+          : [];
+        setConnectedAccounts(
+          list.map((a: Record<string, unknown>) => normalizeZernioAccount(a))
+        );
+      }
+    } finally {
+      setIsLoading(false);
+      setAccountsLoading(false);
+    }
+  }, []);
+
+  const fetchAll = useCallback(async () => {
+    setIsLoading(true);
+    setAccountsLoading(true);
+    await loadInitialData();
+  }, [loadInitialData]);
+
+  useEffect(() => {
+    void loadInitialData();
+  }, [loadInitialData]);
+
+  const syncZernio = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const res = await fetch("/api/conversations/sync", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: data.error || "Erro ao sincronizar Zernio",
+        };
+      }
+      await fetchAll();
+      return {
+        ok: true,
+        conversationsSynced: data.conversationsSynced,
+        messagesSynced: data.messagesSynced,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Erro de rede ao sincronizar",
+      };
+    } finally {
+      setSyncing(false);
+    }
+  }, [fetchAll]);
+
+  const loadConversationMessages = useCallback(async (conversationId: string) => {
+    if (!conversationId) return;
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/messages`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const rawMessages = Array.isArray(data.messages) ? data.messages : [];
+      const normalized = rawMessages.map((m: Record<string, unknown>) => {
+        const metadata =
+          m.metadata && typeof m.metadata === "object"
+            ? (m.metadata as Conversation["messages"][number]["metadata"] & {
+                sentAt?: string;
+              })
+            : safeJsonParse<
+                (Conversation["messages"][number]["metadata"] & {
+                  sentAt?: string;
+                }) | undefined
+              >(m.metadataJson, undefined);
+        return {
+          id: String(m.id),
+          conversationId: String(m.conversationId || conversationId),
+          sender: (m.sender as "contact" | "bot" | "agent") || "contact",
+          content: String(m.content || ""),
+          type:
+            (m.type as "text" | "image" | "audio" | "card" | "button_reply") ||
+            "text",
+          timestamp: formatShortTime(
+            metadata?.sentAt || (m.createdAt ? String(m.createdAt) : undefined)
+          ),
+          metadata,
+        };
+      });
+
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conversationId
+            ? {
+                ...c,
+                messages: normalized,
+                lastMessagePreview:
+                  normalized[normalized.length - 1]?.content ||
+                  c.lastMessagePreview,
+              }
+            : c
+        )
       );
     } catch {
-      // ignore storage quota errors
+      // ignore transient errors
     }
-  }, [channels, contacts, conversations, flows, hydrated]);
+  }, []);
 
-  const toggleChannelConnection = (channel: ChannelType, accountName?: string) => {
-    setChannels((prev) =>
-      prev.map((c) =>
-        c.channel === channel
-          ? {
-              ...c,
-              connected: !c.connected,
-              webhookActive: !c.connected,
-              accountName: !c.connected
-                ? accountName ||
-                  (channel === "instagram"
-                    ? "@engajasocial.oficial"
-                    : channel === "whatsapp"
-                    ? "+55 11 99999-8888"
-                    : "Página Engaja Social")
-                : undefined,
-              lastSyncAt: !c.connected ? "Agora mesmo" : undefined,
-            }
-          : c
-      )
-    );
+  const channels = useMemo<ChannelConnection[]>(() => {
+    const coreChannels: ChannelType[] = ["instagram", "whatsapp", "messenger"];
+    return coreChannels.map((ch) => {
+      const match = connectedAccounts.find(
+        (acc) => acc.channel === ch && acc.connected
+      );
+      return {
+        channel: ch,
+        connected: Boolean(match),
+        accountName: match?.username || match?.name,
+        accountId: match?.id,
+        webhookActive: Boolean(match),
+        lastSyncAt: match ? "Sincronizado" : undefined,
+      };
+    });
+  }, [connectedAccounts]);
+
+  const missions = useMemo<OnboardingMission[]>(() => {
+    const hasConnected = connectedAccounts.some((a) => a.connected);
+    const hasActiveFlow = flows.some((f) => f.active);
+    const hasContacts = contacts.length > 0;
+    return INITIAL_MISSIONS.map((m, idx) => {
+      if (idx === 0) {
+        return {
+          ...m,
+          progress: hasConnected ? m.target : 0,
+          completed: hasConnected,
+        };
+      }
+      if (idx === 1) {
+        return {
+          ...m,
+          progress: hasActiveFlow ? m.target : 0,
+          completed: hasActiveFlow,
+        };
+      }
+      if (idx === 2) {
+        const prog = Math.min(contacts.length, m.target);
+        return {
+          ...m,
+          progress: prog,
+          completed: hasContacts && prog >= m.target,
+        };
+      }
+      return m;
+    });
+  }, [connectedAccounts, flows, contacts.length]);
+
+  const toggleChannelConnection = (
+    channel: ChannelType,
+    accountName?: string
+  ) => {
+    setConnectedAccounts((prev) => {
+      const existing = prev.find((a) => a.channel === channel);
+      if (existing) {
+        return prev.map((a) =>
+          a.id === existing.id
+            ? {
+                ...a,
+                connected: !a.connected,
+                statusLabel: !a.connected ? "Conectado" : "Desconectado",
+              }
+            : a
+        );
+      }
+      const newAcc: ConnectedAccount = {
+        id: `local-${channel}-${Date.now()}`,
+        platform: channel,
+        channel,
+        name:
+          accountName ||
+          (channel === "instagram"
+            ? "Instagram Comercial"
+            : channel === "whatsapp"
+            ? "WhatsApp Business"
+            : "Facebook Messenger"),
+        username:
+          accountName ||
+          (channel === "instagram"
+            ? "@sua.conta"
+            : channel === "whatsapp"
+            ? "+55 11 99999-0000"
+            : "Sua Página"),
+        connected: true,
+        statusLabel: "Conectado",
+      };
+      return [...prev, newAcc];
+    });
+  };
+
+  const persistFlow = async (flow: AutomationFlow, isNew: boolean) => {
+    try {
+      const endpoint = isNew ? "/api/flows" : `/api/flows/${flow.id}`;
+      const method = isNew ? "POST" : "PATCH";
+      const res = await fetch(endpoint, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(flow),
+      });
+      if (!res.ok && !isNew) {
+        await fetch("/api/flows", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(flow),
+        });
+      }
+    } catch {
+      // Optimistic state remains; transient error handled gracefully
+    }
   };
 
   const toggleFlowActive = (flowId: string) => {
+    let nextActive = false;
     setFlows((prev) =>
-      prev.map((f) =>
-        f.id === flowId ? { ...f, active: !f.active, updatedAt: "Agora mesmo" } : f
-      )
+      prev.map((f) => {
+        if (f.id !== flowId) return f;
+        nextActive = !f.active;
+        return { ...f, active: nextActive, updatedAt: "Agora" };
+      })
     );
+    fetch(`/api/flows/${flowId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ active: nextActive }),
+    }).catch(() => {});
   };
 
   const saveFlow = (updated: AutomationFlow) => {
+    const exists = flows.some((f) => f.id === updated.id);
+    const nextFlow = { ...updated, updatedAt: "Agora" };
     setFlows((prev) => {
-      const exists = prev.some((f) => f.id === updated.id);
       if (exists) {
-        return prev.map((f) =>
-          f.id === updated.id ? { ...updated, updatedAt: "Agora mesmo" } : f
-        );
+        return prev.map((f) => (f.id === updated.id ? nextFlow : f));
       }
-      return [{ ...updated, updatedAt: "Agora mesmo" }, ...prev];
+      return [nextFlow, ...prev];
     });
+    persistFlow(nextFlow, !exists);
   };
 
   const createFlowFromPrompt = (prompt: string): AutomationFlow => {
@@ -138,7 +593,7 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
     const newFlow: AutomationFlow = {
       id: `flow-${Date.now()}`,
       name: prompt.length > 42 ? `${prompt.slice(0, 42)}...` : prompt,
-      description: `Fluxo gerado por IA a partir de: "${prompt}"`,
+      description: `Fluxo criado automaticamente para: "${prompt}"`,
       channel,
       triggerType,
       keywords: ["EU QUERO", "INFO"],
@@ -146,7 +601,7 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
       executions: 0,
       linkClicks: 0,
       leadsCaptured: 0,
-      updatedAt: "Agora mesmo",
+      updatedAt: "Agora",
       nodes: [
         {
           id: "ai-n1",
@@ -162,7 +617,7 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
             channel,
             triggerType,
             keywords: ["EU QUERO", "INFO"],
-            publicReply: "Te respondi no Direct! 🔥",
+            publicReply: "Te respondi no Direct!",
           },
         },
         {
@@ -175,8 +630,18 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
             channel,
             messageText: `Olá! Recebemos sua solicitação sobre "${prompt.slice(0, 60)}". Como prefere continuar?`,
             buttons: [
-              { id: "b1", label: "Ver Link", action: "url", value: "https://engajasocial.com" },
-              { id: "b2", label: "Falar com Atendente", action: "reply", value: "ATENDENTE" },
+              {
+                id: "b1",
+                label: "Ver Link",
+                action: "url",
+                value: "https://engajasocial.com",
+              },
+              {
+                id: "b2",
+                label: "Falar com Atendente",
+                action: "reply",
+                value: "ATENDENTE",
+              },
             ],
           },
         },
@@ -185,7 +650,7 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
           type: "engajaNode",
           position: { x: 780, y: 120 },
           data: {
-            label: "Capturar Contato no CRM",
+            label: "Salvar Contato",
             kind: "collect",
             collectField: "whatsapp",
             messageText: "Informe seu WhatsApp para enviarmos os detalhes:",
@@ -199,6 +664,7 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
     };
 
     setFlows((prev) => [newFlow, ...prev]);
+    persistFlow(newFlow, true);
     return newFlow;
   };
 
@@ -210,7 +676,7 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
     const newFlow: AutomationFlow = {
       id: `flow-${Date.now()}`,
       name: title,
-      description: `Template rápido: ${title}`,
+      description: `Modelo rápido: ${title}`,
       channel,
       triggerType,
       keywords: ["QUERO", "LINK"],
@@ -218,7 +684,7 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
       executions: 0,
       linkClicks: 0,
       leadsCaptured: 0,
-      updatedAt: "Agora mesmo",
+      updatedAt: "Agora",
       nodes: [
         {
           id: "t-n1",
@@ -239,38 +705,51 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
           data: {
             label: "Mensagem com Link",
             kind: "buttons",
-            messageText: "Aqui está o link que você solicitou! Clique abaixo para acessar:",
-            buttons: [{ id: "tb1", label: "Abrir Agora", action: "url", value: "https://engajasocial.com" }],
+            messageText:
+              "Aqui está o link que você solicitou! Clique abaixo para acessar:",
+            buttons: [
+              {
+                id: "tb1",
+                label: "Abrir Agora",
+                action: "url",
+                value: "https://engajasocial.com",
+              },
+            ],
           },
         },
       ],
       edges: [{ id: "t-e1", source: "t-n1", target: "t-n2", animated: true }],
     };
+
     setFlows((prev) => [newFlow, ...prev]);
+    persistFlow(newFlow, true);
     return newFlow;
   };
 
-  const sendMessage = (
+  const sendMessage = async (
     conversationId: string,
     content: string,
     sender: "agent" | "bot" = "agent"
-  ) => {
+  ): Promise<{ ok: boolean; zernioSent?: boolean; error?: string }> => {
     const time = new Date().toLocaleTimeString("pt-BR", {
       hour: "2-digit",
       minute: "2-digit",
     });
+    const optimisticId = `msg-${Date.now()}`;
+
     setConversations((prev) =>
       prev.map((conv) =>
         conv.id === conversationId
           ? {
               ...conv,
               unreadCount: 0,
+              automationPaused: sender === "agent" ? true : conv.automationPaused,
               lastMessagePreview: content,
               updatedAt: time,
               messages: [
                 ...conv.messages,
                 {
-                  id: `msg-${Date.now()}`,
+                  id: optimisticId,
                   conversationId,
                   sender,
                   content,
@@ -282,13 +761,36 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
           : conv
       )
     );
+
+    try {
+      const res = await fetch(`/api/conversations/${conversationId}/messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content, sender, type: "text" }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        return { ok: false, error: data.error || "Erro ao enviar mensagem" };
+      }
+      return {
+        ok: true,
+        zernioSent: Boolean(data.zernioSent),
+        error: data.zernioError,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Erro de rede",
+      };
+    }
   };
 
   const toggleAutomationPause = (conversationId: string) => {
+    let nextPaused = false;
     setConversations((prev) =>
       prev.map((conv) => {
         if (conv.id !== conversationId) return conv;
-        const nextPaused = !conv.automationPaused;
+        nextPaused = !conv.automationPaused;
         setContacts((cPrev) =>
           cPrev.map((c) =>
             c.id === conv.contactId ? { ...c, automationPaused: nextPaused } : c
@@ -297,46 +799,92 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
         return { ...conv, automationPaused: nextPaused };
       })
     );
+
+    fetch(`/api/conversations/${conversationId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ automationPaused: nextPaused }),
+    }).catch(() => {});
   };
 
   const addContact = (
     contact: Omit<Contact, "id" | "createdAt" | "lastInteractionAt">
   ) => {
+    const tempId = `c-${Date.now()}`;
     const newContact: Contact = {
       ...contact,
-      id: `c-${Date.now()}`,
+      id: tempId,
       createdAt: new Date().toISOString().slice(0, 10),
-      lastInteractionAt: "Agora mesmo",
+      lastInteractionAt: "Agora",
     };
     setContacts((prev) => [newContact, ...prev]);
+
+    fetch("/api/contacts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(contact),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const saved = data?.contact || data;
+        if (saved?.id) {
+          setContacts((prev) =>
+            prev.map((c) => (c.id === tempId ? normalizeContact(saved) : c))
+          );
+        }
+      })
+      .catch(() => {});
   };
 
   const updateContactStatus = (contactId: string, status: ContactStatus) => {
     setContacts((prev) =>
       prev.map((c) => (c.id === contactId ? { ...c, status } : c))
     );
+    fetch(`/api/contacts/${contactId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status }),
+    }).catch(() => {});
   };
 
   const addTagToContact = (contactId: string, tag: string) => {
     const clean = tag.trim().toLowerCase();
     if (!clean) return;
+    let updatedTags: string[] = [];
     setContacts((prev) =>
-      prev.map((c) =>
-        c.id === contactId && !c.tags.includes(clean)
-          ? { ...c, tags: [...c.tags, clean] }
-          : c
-      )
+      prev.map((c) => {
+        if (c.id === contactId && !c.tags.includes(clean)) {
+          updatedTags = [...c.tags, clean];
+          return { ...c, tags: updatedTags };
+        }
+        return c;
+      })
     );
+    if (updatedTags.length > 0) {
+      fetch(`/api/contacts/${contactId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tags: updatedTags }),
+      }).catch(() => {});
+    }
   };
 
   return (
     <EngajaContext.Provider
       value={{
         channels,
+        connectedAccounts,
         contacts,
         conversations,
         flows,
         missions,
+        isLoading,
+        accountsLoading,
+        syncing,
+        refreshAccounts: fetchAccounts,
+        refreshAll: fetchAll,
+        syncZernio,
+        loadConversationMessages,
         toggleChannelConnection,
         toggleFlowActive,
         saveFlow,

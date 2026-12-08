@@ -1,0 +1,226 @@
+import { db } from "@/prisma/db";
+import {
+  isZernioConfigured,
+  listZernioAccounts,
+  listZernioConversationMessages,
+  listZernioConversations,
+} from "@/lib/zernio";
+
+interface ZernioAccount {
+  id: string;
+  platform: string;
+  username?: string;
+  displayName?: string;
+  status?: string;
+}
+
+interface ZernioConversation {
+  id: string;
+  accountId?: string;
+  platform?: string;
+  participantId?: string;
+  participantName?: string;
+  participantUsername?: string;
+  participantPicture?: string;
+  lastMessage?: string;
+  updatedTime?: string;
+  instagramProfile?: {
+    isFollower?: boolean;
+    followerCount?: number;
+  };
+}
+
+interface ZernioMessage {
+  id: string;
+  message?: string;
+  direction?: "incoming" | "outgoing";
+  createdAt?: string;
+  sentAt?: string;
+  attachments?: Array<Record<string, unknown>>;
+  storyReply?: {
+    storyId?: string;
+    storyUrl?: string;
+  };
+}
+
+function normalizePlatform(platform?: string): "instagram" | "whatsapp" | "messenger" {
+  const p = (platform || "instagram").toLowerCase();
+  if (p.includes("whatsapp")) return "whatsapp";
+  if (p.includes("facebook") || p.includes("messenger")) return "messenger";
+  return "instagram";
+}
+
+export async function syncZernioMessagesForConversation(
+  localConversationId: string,
+  externalConversationId: string
+): Promise<number> {
+  if (!isZernioConfigured() || !externalConversationId) return 0;
+
+  const res = await listZernioConversationMessages(externalConversationId, 50, "sent-asc");
+  const rawMessages: ZernioMessage[] = Array.isArray(res?.data)
+    ? res.data
+    : Array.isArray(res?.messages)
+    ? res.messages
+    : [];
+
+  let createdCount = 0;
+
+  for (const m of rawMessages) {
+    if (!m.id) continue;
+    const existing = await db.orm.public.Message.where({ externalId: m.id }).first();
+    if (existing) continue;
+
+    const hasAttachments = Array.isArray(m.attachments) && m.attachments.length > 0;
+    const content =
+      m.message?.trim() ||
+      (m.storyReply ? "[Resposta ao Story]" : hasAttachments ? "[Anexo]" : "[Mensagem]");
+
+    await db.orm.public.Message.create({
+      conversationId: localConversationId,
+      externalId: m.id,
+      sender: m.direction === "outgoing" ? "agent" : "contact",
+      content,
+      type: hasAttachments ? "image" : "text",
+      metadataJson: JSON.stringify({
+        sentAt: m.sentAt || m.createdAt,
+        storyReply: m.storyReply,
+        attachments: m.attachments,
+      }),
+    });
+    createdCount++;
+  }
+
+  return createdCount;
+}
+
+export async function syncZernioConversationsToNeon(limit = 30): Promise<{
+  accountsSynced: number;
+  conversationsSynced: number;
+  messagesSynced: number;
+}> {
+  if (!isZernioConfigured()) {
+    throw new Error("ZERNIO_API_KEY não configurada.");
+  }
+
+  let accountsSynced = 0;
+  let conversationsSynced = 0;
+  let messagesSynced = 0;
+
+  // 1. Sync accounts
+  const accountsRes = await listZernioAccounts();
+  const accounts: ZernioAccount[] = Array.isArray(accountsRes?.data)
+    ? accountsRes.data
+    : Array.isArray(accountsRes?.accounts)
+    ? accountsRes.accounts
+    : [];
+
+  for (const acc of accounts) {
+    if (!acc.id) continue;
+    const channel = normalizePlatform(acc.platform);
+    const accountName = acc.username ? `@${acc.username.replace(/^@/, "")}` : acc.displayName || acc.id;
+    const existingAcc = await db.orm.public.ChannelAccount.where({ accountId: acc.id }).first();
+    if (existingAcc) {
+      await db.orm.public.ChannelAccount.where({ id: existingAcc.id }).update({
+        channel,
+        accountName,
+        webhookActive: acc.status === "connected",
+      });
+    } else {
+      await db.orm.public.ChannelAccount.create({
+        channel,
+        accountName,
+        accountId: acc.id,
+        webhookActive: acc.status === "connected",
+      });
+    }
+    accountsSynced++;
+  }
+
+  // 2. Sync conversations & contacts
+  const convRes = await listZernioConversations(undefined, limit);
+  const rawConvs: ZernioConversation[] = Array.isArray(convRes?.data)
+    ? convRes.data
+    : Array.isArray(convRes?.conversations)
+    ? convRes.conversations
+    : [];
+
+  const syncedConvs: { localId: string; externalId: string }[] = [];
+
+  for (const zConv of rawConvs) {
+    if (!zConv.id) continue;
+    const channel = normalizePlatform(zConv.platform);
+    const participantExtId = String(zConv.participantId || zConv.id);
+    const handle = zConv.participantUsername
+      ? `@${zConv.participantUsername.replace(/^@/, "")}`
+      : `@${participantExtId}`;
+    const name = zConv.participantName || zConv.participantUsername || "Contato Instagram";
+    const avatarUrl = zConv.participantPicture || null;
+    const lastInteraction = zConv.updatedTime ? new Date(zConv.updatedTime) : new Date();
+    const isFollower = Boolean(zConv.instagramProfile?.isFollower);
+
+    let contact = await db.orm.public.Contact.where({ externalId: participantExtId }).first();
+    if (contact) {
+      contact =
+        (await db.orm.public.Contact.where({ id: contact.id }).update({
+          name,
+          handle,
+          avatarUrl,
+          lastInteraction,
+        })) || contact;
+    } else {
+      const tags: string[] = [channel];
+      if (isFollower) tags.push("seguidor");
+      contact = await db.orm.public.Contact.create({
+        name,
+        handle,
+        avatarUrl,
+        channel,
+        externalId: participantExtId,
+        status: "lead",
+        tags,
+        customFieldsJson: JSON.stringify({
+          followerCount: zConv.instagramProfile?.followerCount,
+          isFollower,
+        }),
+        automationPaused: false,
+        leadScore: isFollower ? 75 : 50,
+        lastInteraction,
+      });
+    }
+
+    let localConv = await db.orm.public.Conversation.where({ externalId: zConv.id }).first();
+    if (localConv) {
+      localConv =
+        (await db.orm.public.Conversation.where({ id: localConv.id }).update({
+          accountId: zConv.accountId || localConv.accountId,
+          lastMessagePreview: zConv.lastMessage || localConv.lastMessagePreview,
+        })) || localConv;
+    } else {
+      localConv = await db.orm.public.Conversation.create({
+        contactId: contact.id,
+        externalId: zConv.id,
+        accountId: zConv.accountId || null,
+        channel,
+        unreadCount: 0,
+        automationPaused: false,
+        window24hOpen: true,
+        lastMessagePreview: zConv.lastMessage || "Sem mensagens",
+      });
+    }
+
+    syncedConvs.push({ localId: localConv.id, externalId: zConv.id });
+    conversationsSynced++;
+  }
+
+  // 3. Sync messages for the 10 most recent conversations
+  for (const item of syncedConvs.slice(0, 10)) {
+    try {
+      const count = await syncZernioMessagesForConversation(item.localId, item.externalId);
+      messagesSynced += count;
+    } catch (err) {
+      console.error(`[ZernioSync] Failed messages for ${item.externalId}:`, err);
+    }
+  }
+
+  return { accountsSynced, conversationsSynced, messagesSynced };
+}

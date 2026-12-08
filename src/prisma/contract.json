@@ -299,6 +299,13 @@
                   "kind": "scalar"
                 }
               },
+              "avatarUrl": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "channel": {
                 "nullable": false,
                 "type": {
@@ -439,6 +446,9 @@
                 "automationPaused": {
                   "column": "automationPaused"
                 },
+                "avatarUrl": {
+                  "column": "avatarUrl"
+                },
                 "channel": {
                   "column": "channel"
                 },
@@ -491,6 +501,13 @@
           },
           "Conversation": {
             "fields": {
+              "accountId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "automationPaused": {
                 "nullable": false,
                 "type": {
@@ -522,8 +539,22 @@
                   }
                 }
               },
+              "externalId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
               "id": {
                 "nullable": false,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
+                }
+              },
+              "lastMessagePreview": {
+                "nullable": true,
                 "type": {
                   "codecId": "pg/text@1",
                   "kind": "scalar"
@@ -589,6 +620,9 @@
             },
             "storage": {
               "fields": {
+                "accountId": {
+                  "column": "accountId"
+                },
                 "automationPaused": {
                   "column": "automationPaused"
                 },
@@ -601,8 +635,14 @@
                 "createdAt": {
                   "column": "createdAt"
                 },
+                "externalId": {
+                  "column": "externalId"
+                },
                 "id": {
                   "column": "id"
+                },
+                "lastMessagePreview": {
+                  "column": "lastMessagePreview"
                 },
                 "unreadCount": {
                   "column": "unreadCount"
@@ -642,6 +682,13 @@
                   "typeParams": {
                     "precision": 3
                   }
+                }
+              },
+              "externalId": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/text@1",
+                  "kind": "scalar"
                 }
               },
               "id": {
@@ -701,6 +748,9 @@
                 },
                 "createdAt": {
                   "column": "createdAt"
+                },
+                "externalId": {
+                  "column": "externalId"
                 },
                 "id": {
                   "column": "id"
@@ -1018,6 +1068,11 @@
                   },
                   "nullable": false
                 },
+                "avatarUrl": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "channel": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -1143,6 +1198,11 @@
             },
             "Conversation": {
               "columns": {
+                "accountId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "automationPaused": {
                   "codecId": "pg/bool@1",
                   "dataType": "pg/bool",
@@ -1174,10 +1234,20 @@
                     "precision": 3
                   }
                 },
+                "externalId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
+                },
                 "id": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
                   "nullable": false
+                },
+                "lastMessagePreview": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "unreadCount": {
                   "codecId": "pg/int4@1",
@@ -1242,7 +1312,13 @@
                   "id"
                 ]
               },
-              "uniques": []
+              "uniques": [
+                {
+                  "columns": [
+                    "externalId"
+                  ]
+                }
+              ]
             },
             "Message": {
               "columns": {
@@ -1267,6 +1343,11 @@
                   "typeParams": {
                     "precision": 3
                   }
+                },
+                "externalId": {
+                  "codecId": "pg/text@1",
+                  "dataType": "pg/text",
+                  "nullable": true
                 },
                 "id": {
                   "codecId": "pg/text@1",
@@ -1333,7 +1414,13 @@
                   "id"
                 ]
               },
-              "uniques": []
+              "uniques": [
+                {
+                  "columns": [
+                    "externalId"
+                  ]
+                }
+              ]
             },
             "WebhookLog": {
               "columns": {
@@ -1394,7 +1481,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "24862a4674f2f682a3c6f27387099f3536642eb6d23e654c1d62211828004eb9"
+    "storageHash": "019c0b6744aeb040fc72f4f2f0f2cb609d42053985f55981f5bcd840286359c7"
   },
   "execution": {
     "executionHash": "13b3016ac1e0958d1af898de6e30191d40eddcc520144af1de93b169af3df8a4",

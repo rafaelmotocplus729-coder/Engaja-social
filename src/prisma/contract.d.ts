@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'24862a4674f2f682a3c6f27387099f3536642eb6d23e654c1d62211828004eb9'>;
+  StorageHashBase<'019c0b6744aeb040fc72f4f2f0f2cb609d42053985f55981f5bcd840286359c7'>;
 export type ExecutionHash =
   ExecutionHashBase<'13b3016ac1e0958d1af898de6e30191d40eddcc520144af1de93b169af3df8a4'>;
 export type ProfileHash =
@@ -334,6 +334,7 @@ export namespace Models {
   };
   export type public_Contact = {
     automationPaused: FieldOutputTypes['public']['Contact']['automationPaused'];
+    avatarUrl: FieldOutputTypes['public']['Contact']['avatarUrl'];
     channel: FieldOutputTypes['public']['Contact']['channel'];
     createdAt: FieldOutputTypes['public']['Contact']['createdAt'];
     customFieldsJson: FieldOutputTypes['public']['Contact']['customFieldsJson'];
@@ -353,11 +354,14 @@ export namespace Models {
     readonly [RelationKeys]?: 'conversations';
   };
   export type public_Conversation = {
+    accountId: FieldOutputTypes['public']['Conversation']['accountId'];
     automationPaused: FieldOutputTypes['public']['Conversation']['automationPaused'];
     channel: FieldOutputTypes['public']['Conversation']['channel'];
     contactId: FieldOutputTypes['public']['Conversation']['contactId'];
     createdAt: FieldOutputTypes['public']['Conversation']['createdAt'];
+    externalId: FieldOutputTypes['public']['Conversation']['externalId'];
     id: FieldOutputTypes['public']['Conversation']['id'];
+    lastMessagePreview: FieldOutputTypes['public']['Conversation']['lastMessagePreview'];
     unreadCount: FieldOutputTypes['public']['Conversation']['unreadCount'];
     updatedAt: FieldOutputTypes['public']['Conversation']['updatedAt'];
     window24hOpen: FieldOutputTypes['public']['Conversation']['window24hOpen'];
@@ -369,6 +373,7 @@ export namespace Models {
     content: FieldOutputTypes['public']['Message']['content'];
     conversationId: FieldOutputTypes['public']['Message']['conversationId'];
     createdAt: FieldOutputTypes['public']['Message']['createdAt'];
+    externalId: FieldOutputTypes['public']['Message']['externalId'];
     id: FieldOutputTypes['public']['Message']['id'];
     metadataJson: FieldOutputTypes['public']['Message']['metadataJson'];
     sender: FieldOutputTypes['public']['Message']['sender'];
@@ -610,6 +615,12 @@ type ContractBase = Omit<
                   };
                   readonly many: false;
                 };
+                readonly avatarUrl: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly channel: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -725,6 +736,12 @@ type ContractBase = Omit<
             };
             readonly Conversation: {
               columns: {
+                readonly accountId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly automationPaused: {
                   readonly dataType: 'pg/bool';
                   readonly codecId: 'pg/bool@1';
@@ -755,10 +772,22 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly externalId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly lastMessagePreview: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
                   readonly many: false;
                 };
                 readonly unreadCount: {
@@ -790,7 +819,7 @@ type ContractBase = Omit<
                 };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [];
+              uniques: readonly [{ readonly columns: readonly ['externalId'] }];
               indexes: readonly [
                 {
                   readonly name: 'Conversation_contactId_idx_ec98db2a';
@@ -836,6 +865,12 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
+                readonly externalId: {
+                  readonly dataType: 'pg/text';
+                  readonly codecId: 'pg/text@1';
+                  readonly nullable: true;
+                  readonly many: false;
+                };
                 readonly id: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -870,7 +905,7 @@ type ContractBase = Omit<
                 };
               };
               primaryKey: { readonly columns: readonly ['id'] };
-              uniques: readonly [];
+              uniques: readonly [{ readonly columns: readonly ['externalId'] }];
               indexes: readonly [
                 {
                   readonly name: 'Message_conversationId_idx_669215a6';
@@ -1133,6 +1168,10 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
               };
+              readonly avatarUrl: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly channel: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -1225,6 +1264,7 @@ type ContractBase = Omit<
               readonly namespaceId: 'public';
               readonly fields: {
                 readonly automationPaused: { readonly column: 'automationPaused' };
+                readonly avatarUrl: { readonly column: 'avatarUrl' };
                 readonly channel: { readonly column: 'channel' };
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly customFieldsJson: { readonly column: 'customFieldsJson' };
@@ -1245,6 +1285,10 @@ type ContractBase = Omit<
           };
           readonly Conversation: {
             readonly fields: {
+              readonly accountId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly automationPaused: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/bool@1' };
@@ -1265,8 +1309,16 @@ type ContractBase = Omit<
                   readonly typeParams: { readonly precision: 3 };
                 };
               };
+              readonly externalId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
               readonly id: {
                 readonly nullable: false;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
+              };
+              readonly lastMessagePreview: {
+                readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly unreadCount: {
@@ -1315,11 +1367,14 @@ type ContractBase = Omit<
               readonly table: 'Conversation';
               readonly namespaceId: 'public';
               readonly fields: {
+                readonly accountId: { readonly column: 'accountId' };
                 readonly automationPaused: { readonly column: 'automationPaused' };
                 readonly channel: { readonly column: 'channel' };
                 readonly contactId: { readonly column: 'contactId' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly externalId: { readonly column: 'externalId' };
                 readonly id: { readonly column: 'id' };
+                readonly lastMessagePreview: { readonly column: 'lastMessagePreview' };
                 readonly unreadCount: { readonly column: 'unreadCount' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
                 readonly window24hOpen: { readonly column: 'window24hOpen' };
@@ -1343,6 +1398,10 @@ type ContractBase = Omit<
                   readonly codecId: 'pg/timestamptz-date@1';
                   readonly typeParams: { readonly precision: 3 };
                 };
+              };
+              readonly externalId: {
+                readonly nullable: true;
+                readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
               readonly id: {
                 readonly nullable: false;
@@ -1382,6 +1441,7 @@ type ContractBase = Omit<
                 readonly content: { readonly column: 'content' };
                 readonly conversationId: { readonly column: 'conversationId' };
                 readonly createdAt: { readonly column: 'createdAt' };
+                readonly externalId: { readonly column: 'externalId' };
                 readonly id: { readonly column: 'id' };
                 readonly metadataJson: { readonly column: 'metadataJson' };
                 readonly sender: { readonly column: 'sender' };
