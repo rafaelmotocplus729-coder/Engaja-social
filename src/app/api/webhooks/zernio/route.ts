@@ -1,7 +1,10 @@
 import crypto from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { db } from "@/prisma/db";
-import { runMatchingAutomationFlows } from "@/lib/flow-engine";
+import {
+  processDueScheduledFlowSteps,
+  runMatchingAutomationFlows,
+} from "@/lib/flow-engine";
 
 function verifyZernioSignature(rawBody: string, headerSig: string | null) {
   const secret = process.env.ZERNIO_WEBHOOK_SECRET;
@@ -342,6 +345,14 @@ export async function POST(request: NextRequest) {
 
     await db.orm.public.WebhookLog.where({ id: log.id }).update({
       processed: true,
+    });
+
+    after(async () => {
+      try {
+        await processDueScheduledFlowSteps();
+      } catch (err) {
+        console.error("[Zernio Webhook] Scheduled sweep error:", err);
+      }
     });
 
     return NextResponse.json({

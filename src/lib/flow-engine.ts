@@ -36,6 +36,7 @@ export interface ExecuteFlowOptions {
   dryRun?: boolean;
   executeWebhooksInDryRun?: boolean;
   incrementMetrics?: boolean;
+  startNodeIds?: string[];
 }
 
 function safeParseArray<T>(json: string): T[] {
@@ -258,7 +259,11 @@ export async function executeFlowGraph(params: {
   };
 
   const visited = new Set<string>();
-  const queue: FlowNode[] = [triggerNode];
+  const startNodeIds = params.options?.startNodeIds;
+  const queue: FlowNode[] =
+    Array.isArray(startNodeIds) && startNodeIds.length > 0
+      ? nodes.filter((n) => startNodeIds.includes(n.id))
+      : [triggerNode];
 
   while (queue.length > 0) {
     const current = queue.shift()!;
@@ -686,10 +691,12 @@ export async function executeFlowGraph(params: {
       }
     } else if (kind === "delay") {
       const secs = typeof data.delaySeconds === "number" ? data.delaySeconds : 0;
-      const mins = data.delayMinutes ?? 1;
-      if (secs > 0 && secs <= 15) {
+      const mins = typeof data.delayMinutes === "number" ? data.delayMinutes : 0;
+      const totalDelayMs = Math.max(0, mins * 60_000 + secs * 1000);
+
+      if (totalDelayMs > 0 && totalDelayMs <= 15_000) {
         if (!dryRun) {
-          await new Promise((resolve) => setTimeout(resolve, secs * 1000));
+          await new Promise((resolve) => setTimeout(resolve, totalDelayMs));
         }
         actionsExecuted++;
         trace.push({
@@ -698,18 +705,81 @@ export async function executeFlowGraph(params: {
           kind,
           status: "ok",
           detail: dryRun
-            ? `[Dry-run] Aguardaria ${secs}s (simulação de digitação)`
-            : `Aguardou ${secs}s antes da próxima mensagem`,
+            ? `[Dry-run] Aguardaria ${Math.round(totalDelayMs / 1000)}s (simulação de digitação)`
+            : `Aguardou ${Math.round(totalDelayMs / 1000)}s antes da próxima mensagem`,
         });
+      } else if (totalDelayMs > 15_000) {
+        const nextEdges = edges.filter((e) => e.source === current.id);
+        const nextNodeIds = nextEdges
+          .map((e) => e.target)
+          .filter((id) => nodes.some((n) => n.id === id));
+
+        if (dryRun) {
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: "ok",
+            detail: `[Dry-run] Aguardaria ${mins > 0 ? `${mins} min` : `${secs}s`}`,
+          });
+        } else if (nextNodeIds.length > 0) {
+          const executeAt = new Date(Date.now() + totalDelayMs);
+          try {
+            const scheduledLog = await db.orm.public.WebhookLog.create({
+              channel,
+              eventType: "flow.scheduled_step",
+              payloadJson: JSON.stringify({
+                flowId: flow.id,
+                flowName: flow.name,
+                channel,
+                triggerType: resolvedTriggerType,
+                matchedKeyword: matchedKeyword || null,
+                incomingText,
+                conversationId: conversationId || null,
+                externalConversationId: externalConversationId || null,
+                commentId: commentId || null,
+                contactId: contact.id || null,
+                startNodeIds: nextNodeIds,
+                executeAt: executeAt.toISOString(),
+                scheduledAt: new Date().toISOString(),
+              }),
+              processed: false,
+            });
+            await triggerScheduledStepRelay(scheduledLog.id);
+            actionsExecuted++;
+            trace.push({
+              nodeId: current.id,
+              label,
+              kind,
+              status: "ok",
+              detail: `Aguardando ${mins > 0 ? `${mins} min` : `${secs}s`} — continuação agendada para ${executeAt.toISOString()}`,
+            });
+          } catch (err) {
+            console.error("[FlowEngine] Failed to schedule delayed step:", err);
+            trace.push({
+              nodeId: current.id,
+              label,
+              kind,
+              status: "error",
+              detail: "Falha ao agendar continuação após espera",
+            });
+          }
+        } else {
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: "skipped",
+            detail: "Nó de espera sem próximo passo conectado",
+          });
+        }
       } else {
         trace.push({
           nodeId: current.id,
           label,
           kind,
-          status: dryRun ? "ok" : "skipped",
-          detail: dryRun
-            ? `[Dry-run] Aguardaria ${mins} min`
-            : `Pausa de ${mins} min (execução assíncrona encerrada neste ponto)`,
+          status: "ok",
+          detail: "Espera de 0s — continuando imediatamente",
         });
       }
     } else {
@@ -722,8 +792,13 @@ export async function executeFlowGraph(params: {
       });
     }
 
-    // Enqueue connected next nodes (in live mode, stop only at long minute-based delay)
-    const isLongDelay = kind === "delay" && !(typeof data.delaySeconds === "number" && data.delaySeconds > 0 && data.delaySeconds <= 15);
+    // Enqueue connected next nodes (in live mode, stop only at long delays scheduled asynchronously)
+    const delayMsForNode =
+      kind === "delay"
+        ? (typeof data.delayMinutes === "number" ? data.delayMinutes : 0) * 60_000 +
+          (typeof data.delaySeconds === "number" ? data.delaySeconds : 0) * 1000
+        : 0;
+    const isLongDelay = kind === "delay" && delayMsForNode > 15_000;
     if (!isLongDelay || dryRun) {
       const nextEdges = edges.filter((e) => e.source === current.id);
       for (const edge of nextEdges) {
@@ -917,4 +992,166 @@ export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
     actionsExecuted: result.actionsExecuted,
     trace: result.trace,
   };
+}
+
+export interface ScheduledFlowPayload {
+  flowId: string;
+  flowName?: string;
+  channel: string;
+  triggerType: string;
+  matchedKeyword?: string | null;
+  incomingText: string;
+  conversationId?: string | null;
+  externalConversationId?: string | null;
+  commentId?: string | null;
+  contactId?: string | null;
+  startNodeIds: string[];
+  executeAt: string;
+  scheduledAt: string;
+}
+
+export async function triggerScheduledStepRelay(stepId: string): Promise<void> {
+  const baseUrl = getPublicHttpsBaseUrl();
+  const url = `${baseUrl}/api/flows/scheduled`;
+  try {
+    await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stepId }),
+      signal: AbortSignal.timeout(4000),
+    });
+  } catch (err) {
+    console.error("[FlowEngine] Relay trigger failed (will be picked up by sweep):", err);
+  }
+}
+
+async function executeScheduledStep(
+  stepId: string,
+  payload: ScheduledFlowPayload
+): Promise<boolean> {
+  const currentLog = await db.orm.public.WebhookLog.where({ id: stepId }).first();
+  if (!currentLog || currentLog.processed || currentLog.eventType !== "flow.scheduled_step") {
+    return false;
+  }
+
+  // Mark processed before executing to prevent duplicate runs across concurrent sweeps
+  await db.orm.public.WebhookLog.where({ id: stepId }).update({ processed: true });
+
+  const flow = await db.orm.public.AutomationFlow.where({ id: payload.flowId }).first();
+  if (!flow || !flow.active) {
+    return false;
+  }
+
+  const conv = payload.conversationId
+    ? await db.orm.public.Conversation.where({ id: payload.conversationId }).first()
+    : null;
+  const contact = payload.contactId
+    ? await db.orm.public.Contact.where({ id: payload.contactId }).first()
+    : null;
+
+  if (conv?.automationPaused || contact?.automationPaused) {
+    return false;
+  }
+
+  await executeFlowGraph({
+    flow,
+    channel: payload.channel,
+    triggerType: payload.triggerType,
+    matchedKeyword: payload.matchedKeyword ?? null,
+    incomingText: payload.incomingText || "",
+    conversationId: payload.conversationId ?? null,
+    externalConversationId: payload.externalConversationId ?? null,
+    commentId: payload.commentId ?? undefined,
+    contact: {
+      id: contact?.id || payload.contactId || undefined,
+      name: contact?.name || "Contato",
+      handle: contact?.handle || "@contato",
+      tags: contact ? [...contact.tags] : [],
+    },
+    options: {
+      dryRun: false,
+      incrementMetrics: false,
+      startNodeIds: payload.startNodeIds,
+    },
+  });
+
+  return true;
+}
+
+export async function handleScheduledFlowRelay(stepId: string): Promise<{
+  executed: boolean;
+  requeued: boolean;
+}> {
+  const log = await db.orm.public.WebhookLog.where({ id: stepId }).first();
+  if (!log || log.processed || log.eventType !== "flow.scheduled_step") {
+    return { executed: false, requeued: false };
+  }
+
+  let payload: ScheduledFlowPayload;
+  try {
+    payload = JSON.parse(log.payloadJson) as ScheduledFlowPayload;
+  } catch {
+    await db.orm.public.WebhookLog.where({ id: stepId }).update({ processed: true });
+    return { executed: false, requeued: false };
+  }
+
+  const executeAtMs = new Date(payload.executeAt).getTime();
+  if (Number.isNaN(executeAtMs)) {
+    await db.orm.public.WebhookLog.where({ id: stepId }).update({ processed: true });
+    return { executed: false, requeued: false };
+  }
+
+  const remainingMs = executeAtMs - Date.now();
+  if (remainingMs > 500) {
+    // Sleep up to 45s per serverless hop (safe within maxDuration=60s)
+    const chunkMs = Math.min(remainingMs, 45_000);
+    await new Promise((resolve) => setTimeout(resolve, chunkMs));
+
+    if (executeAtMs - Date.now() > 500) {
+      await triggerScheduledStepRelay(stepId);
+      return { executed: false, requeued: true };
+    }
+  }
+
+  const executed = await executeScheduledStep(stepId, payload);
+  return { executed, requeued: false };
+}
+
+export async function processDueScheduledFlowSteps(): Promise<{
+  checked: number;
+  executed: number;
+}> {
+  const pendingLogs = await db.orm.public.WebhookLog.where({
+    eventType: "flow.scheduled_step",
+    processed: false,
+  })
+    .orderBy((l) => l.createdAt.asc())
+    .limit(50)
+    .all();
+
+  let executed = 0;
+  const nowMs = Date.now();
+
+  for (const log of pendingLogs) {
+    let payload: ScheduledFlowPayload;
+    try {
+      payload = JSON.parse(log.payloadJson) as ScheduledFlowPayload;
+    } catch {
+      await db.orm.public.WebhookLog.where({ id: log.id }).update({ processed: true });
+      continue;
+    }
+
+    const executeAtMs = new Date(payload.executeAt).getTime();
+    if (Number.isNaN(executeAtMs)) {
+      await db.orm.public.WebhookLog.where({ id: log.id }).update({ processed: true });
+      continue;
+    }
+
+    if (executeAtMs <= nowMs + 500) {
+      const ok = await executeScheduledStep(log.id, payload);
+      if (ok) executed++;
+    }
+  }
+
+  return { checked: pendingLogs.length, executed };
 }
