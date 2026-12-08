@@ -382,18 +382,21 @@ export async function executeFlowGraph(params: {
         } else {
           let sentViaZernio = false;
           if (externalConversationId && isZernioConfigured()) {
+            const validZernioButtons = resolvedButtons.filter((b) =>
+              b.action === "url" ? Boolean(b.value) : Boolean(b.label || b.value)
+            );
             const zernioButtons =
-              resolvedButtons.length > 0
-                ? resolvedButtons.map((b) =>
+              validZernioButtons.length > 0
+                ? validZernioButtons.map((b) =>
                     b.action === "url"
                       ? {
-                          type: "web_url",
-                          title: (b.label || "Ver Detalhes").slice(0, 20),
+                          type: "url",
+                          title: (b.label || "Ver Detalhes").trim().slice(0, 20),
                           url: b.value,
                         }
                       : {
                           type: "postback",
-                          title: (b.label || "Responder").slice(0, 20),
+                          title: (b.label || "Responder").trim().slice(0, 20),
                           payload: b.value || b.label || "REPLY",
                         }
                   )

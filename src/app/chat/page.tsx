@@ -14,6 +14,7 @@ import {
   Clock,
   MessageSquareText,
   RefreshCw,
+  ExternalLink,
 } from "lucide-react";
 import { useEngaja } from "@/context/engaja-context";
 import { ChannelBadge } from "@/components/channel-badge";
@@ -396,6 +397,31 @@ export default function LiveChatPage() {
                         <span className="tabular-nums">· {msg.timestamp}</span>
                       </div>
                       {sanitizeMessageDisplay(msg.content)}
+                      {msg.metadata?.buttons && msg.metadata.buttons.length > 0 && (
+                        <div className="mt-2.5 flex flex-col gap-1.5 border-t border-black/10 pt-2 dark:border-white/10">
+                          {msg.metadata.buttons.map((btn, idx) =>
+                            btn.url ? (
+                              <a
+                                key={`${msg.id}-btn-${idx}`}
+                                href={btn.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-50 dark:border-white/15 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
+                              >
+                                <span>{btn.label}</span>
+                                <ExternalLink className="h-3 w-3 opacity-75" />
+                              </a>
+                            ) : (
+                              <span
+                                key={`${msg.id}-btn-${idx}`}
+                                className="inline-flex items-center justify-center rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-indigo-700 dark:border-white/15 dark:bg-white/10 dark:text-white"
+                              >
+                                {btn.label}
+                              </span>
+                            )
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
