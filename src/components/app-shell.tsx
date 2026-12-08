@@ -18,6 +18,7 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  BarChart3,
 } from "lucide-react";
 
 function YoutubeIcon({ className }: { className?: string }) {
@@ -46,6 +47,7 @@ const SIDEBAR_STORAGE_KEY = "engaja_sidebar_collapsed";
 const NAV_ITEMS = [
   { href: "/", label: "Visão Geral", icon: LayoutDashboard },
   { href: "/automations", label: "Automações", icon: Workflow },
+  { href: "/analytics", label: "Análises", icon: BarChart3 },
   { href: "/chat", label: "Atendimento", icon: MessageSquareText },
   { href: "/crm", label: "Contatos", icon: Users },
   { href: "/youtube", label: "YouTube & vidIQ", icon: YoutubeIcon },
@@ -59,8 +61,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { theme, toggleTheme } = useTheme();
   const [aiPrompt, setAiPrompt] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setAiModalOpen((prev) => !prev);
+      } else if (e.key === "Escape") {
+        setAiModalOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   useEffect(() => {
     try {
@@ -94,6 +110,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     try {
       const flow = createFlowFromPrompt(aiPrompt.trim());
       setAiPrompt("");
+      setAiModalOpen(false);
       router.push(`/automations?flow=${flow.id}`);
     } finally {
       setIsGenerating(false);
@@ -206,13 +223,38 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         })}
       </nav>
 
-      {/* Bottom Controls: Theme Toggle + User Profile */}
+      {/* Bottom Controls: AI Trigger + Theme Toggle + User Profile */}
       <div
         className={cn(
-          "space-y-3 border-t border-zinc-200/80 dark:border-white/[0.08]",
+          "space-y-2.5 border-t border-zinc-200/80 dark:border-white/[0.07]",
           isCollapsed ? "p-2" : "p-3"
         )}
       >
+        {/* AI Command Trigger */}
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            setAiModalOpen(true);
+          }}
+          title={isCollapsed ? "Criar Fluxo com IA (Ctrl+K)" : undefined}
+          aria-label="Criar Fluxo com IA"
+          className={cn(
+            "group flex w-full items-center rounded-xl border border-indigo-200/80 bg-indigo-50/70 text-xs font-medium text-indigo-700 transition hover:border-indigo-300 hover:bg-indigo-100/80 dark:border-indigo-500/25 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:border-indigo-500/40 dark:hover:bg-indigo-500/20",
+            isCollapsed ? "justify-center p-2.5" : "justify-between px-3 py-2"
+          )}
+        >
+          <span className="flex items-center gap-2">
+            <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+            {!isCollapsed && <span>Criar com IA</span>}
+          </span>
+          {!isCollapsed && (
+            <kbd className="rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 ring-1 ring-indigo-200/80 dark:bg-black/30 dark:text-indigo-300 dark:ring-indigo-500/30">
+              ⌘K
+            </kbd>
+          )}
+        </button>
+
         {/* Theme Toggle */}
         <button
           type="button"
@@ -272,11 +314,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen bg-[#f8fafc] text-zinc-950 dark:bg-[#09090b] dark:text-zinc-100">
+    <div className="flex min-h-screen bg-[#f8fafc] text-zinc-950 dark:bg-[#08090c] dark:text-zinc-100">
       {/* Desktop Sidebar */}
       <aside
         className={cn(
-          "fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-zinc-200/80 bg-white/95 backdrop-blur-xl transition-all duration-200 md:flex dark:border-white/[0.08] dark:bg-[#0c0c0f]/95",
+          "fixed inset-y-0 left-0 z-30 hidden flex-col border-r border-zinc-200/80 bg-white/95 backdrop-blur-xl transition-all duration-200 md:flex dark:border-white/[0.07] dark:bg-[#0c0e14]/95",
           collapsed ? "w-[72px]" : "w-64"
         )}
       >
@@ -326,7 +368,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         )}
       >
         {/* Mobile Top Bar */}
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-zinc-200/80 bg-white/90 px-4 backdrop-blur-md md:hidden dark:border-white/[0.08] dark:bg-[#0c0c0f]/90">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between border-b border-zinc-200/80 bg-white/90 px-4 backdrop-blur-md md:hidden dark:border-white/[0.07] dark:bg-[#0c0e14]/90">
           <div className="flex items-center gap-2.5">
             <button
               type="button"
@@ -341,58 +383,121 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
           </div>
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={
-              theme === "dark"
-                ? "Mudar para Modo Claro"
-                : "Mudar para Modo Escuro"
-            }
-            className="rounded-lg border border-zinc-200 bg-zinc-50 p-2 text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-200"
-          >
-            {theme === "dark" ? (
-              <Sun className="h-4 w-4 text-amber-400" />
-            ) : (
-              <Moon className="h-4 w-4 text-indigo-600" />
-            )}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setAiModalOpen(true)}
+              aria-label="Criar automação com IA"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>IA</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={
+                theme === "dark"
+                  ? "Mudar para Modo Claro"
+                  : "Mudar para Modo Escuro"
+              }
+              className="rounded-lg border border-zinc-200 bg-zinc-50 p-2 text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-zinc-200"
+            >
+              {theme === "dark" ? (
+                <Sun className="h-4 w-4 text-amber-400" />
+              ) : (
+                <Moon className="h-4 w-4 text-indigo-600" />
+              )}
+            </button>
+          </div>
         </header>
 
-        <main className="flex-1 pb-32">{children}</main>
+        <main className="flex-1">{children}</main>
 
-        {/* Bottom Floating AI Command Bar */}
-        <div
-          className={cn(
-            "pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4 transition-all duration-200",
-            collapsed ? "md:pl-[72px]" : "md:pl-64"
-          )}
-        >
-          <form
-            onSubmit={handleAiSubmit}
-            className="pointer-events-auto flex w-full max-w-2xl items-center gap-2 rounded-2xl border border-zinc-200/90 bg-white/95 px-3 py-2 shadow-xl shadow-zinc-900/10 backdrop-blur-xl transition focus-within:border-indigo-500/60 focus-within:ring-2 focus-within:ring-indigo-500/20 dark:border-white/[0.12] dark:bg-[#111115]/95 dark:shadow-black/60"
+        {/* AI Command Palette Modal (Ctrl+K / ⌘K) */}
+        {aiModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Criar automação com IA"
+            className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/60 px-4 pt-24 backdrop-blur-xs"
+            onClick={() => setAiModalOpen(false)}
           >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
-              <Sparkles className="h-4 w-4" />
-            </div>
-            <input
-              type="text"
-              aria-label="Descreva uma automação para criar com IA"
-              value={aiPrompt}
-              onChange={(e) => setAiPrompt(e.target.value)}
-              placeholder="Peça à IA: ex. 'Responder comentário no Reel enviando link no WhatsApp'..."
-              className="flex-1 bg-transparent text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
-            />
-            <button
-              type="submit"
-              disabled={!aiPrompt.trim() || isGenerating}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+            <div
+              className="w-full max-w-xl overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#0f1117]"
+              onClick={(e) => e.stopPropagation()}
             >
-              <span>{isGenerating ? "Criando..." : "Criar Fluxo"}</span>
-              <Send className="h-3 w-3" />
-            </button>
-          </form>
-        </div>
+              <div className="flex items-center justify-between border-b border-zinc-200/80 px-4 py-3 dark:border-white/[0.07]">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
+                    <Sparkles className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-zinc-900 dark:text-white">
+                      Assistente de Fluxos IA
+                    </p>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                      Descreva o gatilho e a resposta desejada
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAiModalOpen(false)}
+                  aria-label="Fechar assistente IA"
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-white/[0.06] dark:hover:text-zinc-200"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleAiSubmit} className="p-4">
+                <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50/80 px-3 py-2 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20 dark:border-white/[0.08] dark:bg-[#161922]">
+                  <input
+                    type="text"
+                    autoFocus
+                    aria-label="Descreva uma automação para criar com IA"
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    placeholder="Ex: Responder comentário no Reel enviando link no Direct..."
+                    className="flex-1 bg-transparent text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!aiPrompt.trim() || isGenerating}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <span>{isGenerating ? "Criando..." : "Criar Fluxo"}</span>
+                    <Send className="h-3 w-3" />
+                  </button>
+                </div>
+
+                <div className="mt-3">
+                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Sugestões rápidas
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      "Responder comentário no Reel enviando link no Direct",
+                      "Boas-vindas no Direct para quem responder Story",
+                      "Qualificar lead no WhatsApp e aplicar etiqueta",
+                    ].map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onClick={() => setAiPrompt(suggestion)}
+                        className="rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] text-zinc-600 transition hover:border-indigo-300 hover:bg-indigo-50/60 hover:text-indigo-700 dark:border-white/[0.07] dark:bg-white/[0.03] dark:text-zinc-400 dark:hover:border-indigo-500/30 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

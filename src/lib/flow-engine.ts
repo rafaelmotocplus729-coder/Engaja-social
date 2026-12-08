@@ -53,6 +53,54 @@ interface TemplateVars {
   message: string;
 }
 
+function normalizeButtonUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+  if (/^http:\/\//i.test(trimmed)) {
+    return trimmed.replace(/^http:\/\//i, "https://");
+  }
+  return `https://${trimmed.replace(/^\/+/, "")}`;
+}
+
+function getPublicHttpsBaseUrl(): string {
+  const explicit = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (explicit && explicit.startsWith("https://") && !explicit.includes("localhost")) {
+    return explicit.replace(/\/+$/, "");
+  }
+  const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prodHost && !prodHost.includes("localhost")) {
+    return `https://${prodHost.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}`;
+  }
+  const vercelHost = process.env.VERCEL_URL?.trim();
+  if (vercelHost && !vercelHost.includes("localhost")) {
+    return `https://${vercelHost.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}`;
+  }
+  return "https://engaja-social-sigma.vercel.app";
+}
+
+function buildTrackedButtonUrl(params: {
+  rawUrl: string;
+  flowId: string;
+  contactId?: string;
+  conversationId?: string | null;
+  triggerType?: string;
+  channel: string;
+}): string {
+  const targetUrl = normalizeButtonUrl(params.rawUrl);
+  if (!targetUrl) return "";
+  const base = getPublicHttpsBaseUrl();
+  const qs = new URLSearchParams({
+    f: params.flowId,
+    u: targetUrl,
+    ch: params.channel,
+  });
+  if (params.contactId) qs.set("c", params.contactId);
+  if (params.conversationId) qs.set("v", params.conversationId);
+  if (params.triggerType) qs.set("t", params.triggerType);
+  return `${base}/api/track/click?${qs.toString()}`;
+}
+
 function interpolateTemplate(template: string, vars: TemplateVars): string {
   return template
     .replace(/\{\{\s*contact\.name\s*\}\}/gi, vars.contactName)
@@ -147,12 +195,15 @@ export async function executeFlowGraph(params: {
   flow: {
     id: string;
     name: string;
+    triggerType?: string;
     nodesJson: string;
     edgesJson: string;
     executions: number;
     leadsCaptured: number;
   };
   channel: string;
+  triggerType?: string;
+  matchedKeyword?: string | null;
   incomingText: string;
   conversationId?: string | null;
   externalConversationId?: string | null;
@@ -170,7 +221,18 @@ export async function executeFlowGraph(params: {
   actionsExecuted: number;
   trace: FlowTraceEntry[];
 }> {
-  const { flow, channel, incomingText, conversationId, externalConversationId, commentId, contact } = params;
+  const {
+    flow,
+    channel,
+    triggerType,
+    matchedKeyword,
+    incomingText,
+    conversationId,
+    externalConversationId,
+    commentId,
+    contact,
+  } = params;
+  const resolvedTriggerType = triggerType || flow.triggerType || "ig_dm";
   const dryRun = params.options?.dryRun ?? false;
   const executeWebhooksInDryRun = params.options?.executeWebhooksInDryRun ?? true;
   const incrementMetrics = params.options?.incrementMetrics ?? !dryRun;
@@ -270,10 +332,28 @@ export async function executeFlowGraph(params: {
         const messageText = interpolateTemplate(data.messageText, vars);
         const resolvedButtons =
           kind === "buttons" && Array.isArray(data.buttons)
-            ? data.buttons.map((b) => ({
-                ...b,
-                value: b.action === "url" ? interpolateTemplate(b.value || "", vars) : b.value,
-              }))
+            ? data.buttons.slice(0, 3).map((b) => {
+                const interpolated =
+                  b.action === "url" ? interpolateTemplate(b.value || "", vars) : b.value;
+                return {
+                  ...b,
+                  value:
+                    b.action === "url" && !dryRun
+                      ? buildTrackedButtonUrl({
+                          rawUrl: interpolated,
+                          flowId: flow.id,
+                          contactId: contact.id,
+                          conversationId,
+                          triggerType: resolvedTriggerType,
+                          channel,
+                        })
+                      : b.action === "url"
+                      ? normalizeButtonUrl(interpolated)
+                      : interpolated,
+                  rawTargetUrl:
+                    b.action === "url" ? normalizeButtonUrl(interpolated) : undefined,
+                };
+              })
             : [];
 
         if (dryRun) {
@@ -293,19 +373,32 @@ export async function executeFlowGraph(params: {
         } else {
           let sentViaZernio = false;
           if (externalConversationId && isZernioConfigured()) {
-            try {
-              const zernioButtons =
-                resolvedButtons.length > 0
-                  ? resolvedButtons.map((b) =>
-                      b.action === "url"
-                        ? { type: "web_url", title: b.label, url: b.value }
-                        : { type: "postback", title: b.label, payload: b.value }
-                    )
-                  : undefined;
+            const zernioButtons =
+              resolvedButtons.length > 0
+                ? resolvedButtons.map((b) =>
+                    b.action === "url"
+                      ? {
+                          type: "web_url",
+                          title: (b.label || "Ver Detalhes").slice(0, 20),
+                          url: b.value,
+                        }
+                      : {
+                          type: "postback",
+                          title: (b.label || "Responder").slice(0, 20),
+                          payload: b.value || b.label || "REPLY",
+                        }
+                  )
+                : undefined;
 
+            const zernioMessageText =
+              zernioButtons && zernioButtons.length > 0
+                ? messageText.slice(0, 640)
+                : messageText;
+
+            try {
               await sendZernioMessage({
                 conversationId: externalConversationId,
-                message: messageText,
+                message: zernioMessageText,
                 ...(zernioButtons && zernioButtons.length > 0 ? { buttons: zernioButtons } : {}),
               });
               sentViaZernio = true;
@@ -342,10 +435,13 @@ export async function executeFlowGraph(params: {
               sentAt: now,
               metadataJson: JSON.stringify({
                 flowId: flow.id,
+                flowName: flow.name,
+                triggerType: resolvedTriggerType,
+                channel,
                 sentViaZernio,
                 buttons: resolvedButtons.map((b) => ({
                   label: b.label,
-                  url: b.action === "url" ? b.value : undefined,
+                  url: b.action === "url" ? b.rawTargetUrl || b.value : undefined,
                 })),
               }),
             });
@@ -472,8 +568,14 @@ export async function executeFlowGraph(params: {
 
         let bodyStr: string | undefined;
         if (method !== "GET" && method !== "HEAD") {
-          if (typeof data.webhookPayload === "string" && data.webhookPayload.trim()) {
-            bodyStr = interpolateTemplate(data.webhookPayload, vars);
+          const customBody =
+            typeof data.webhookBody === "string" && data.webhookBody.trim()
+              ? data.webhookBody
+              : typeof data.webhookPayload === "string" && data.webhookPayload.trim()
+              ? data.webhookPayload
+              : null;
+          if (customBody) {
+            bodyStr = interpolateTemplate(customBody, vars);
           } else {
             bodyStr = JSON.stringify({
               event: "engaja_flow_webhook",
@@ -587,6 +689,33 @@ export async function executeFlowGraph(params: {
     });
   }
 
+  if (!dryRun) {
+    try {
+      await db.orm.public.WebhookLog.create({
+        channel,
+        eventType: "flow.execution",
+        payloadJson: JSON.stringify({
+          flowId: flow.id,
+          flowName: flow.name,
+          triggerType: resolvedTriggerType,
+          matchedKeyword: matchedKeyword || null,
+          channel,
+          contactId: contact.id || null,
+          contactName: contact.name,
+          contactHandle: contact.handle,
+          conversationId: conversationId || null,
+          incomingText: incomingText.slice(0, 200),
+          actionsExecuted,
+          capturedLead,
+          executedAt: new Date().toISOString(),
+        }),
+        processed: true,
+      });
+    } catch (err) {
+      console.error("[FlowEngine] Failed to log flow execution:", err);
+    }
+  }
+
   return {
     matchedFlowId: flow.id,
     flowName: flow.name,
@@ -632,9 +761,19 @@ export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
     return { matchedFlowId: null, actionsExecuted: 0, trace: [] };
   }
 
+  const findMatchedKeyword = (flow: (typeof activeFlows)[number]): string | null => {
+    if (!flow.keywords || flow.keywords.length === 0) return null;
+    const hit = flow.keywords.find(
+      (kw) => kw.trim() && textLower.includes(kw.toLowerCase().trim())
+    );
+    return hit ? hit.trim() : null;
+  };
+
   const result = await executeFlowGraph({
     flow: matched,
     channel: input.channel,
+    triggerType: input.triggerType,
+    matchedKeyword: findMatchedKeyword(matched),
     incomingText: input.incomingText,
     conversationId: input.conversationId,
     externalConversationId: input.externalConversationId,
