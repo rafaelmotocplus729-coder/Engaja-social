@@ -29,6 +29,7 @@ export interface RunFlowInput {
   externalConversationId?: string | null;
   contactId: string;
   commentId?: string;
+  postId?: string;
 }
 
 export interface ExecuteFlowOptions {
@@ -269,8 +270,16 @@ export async function executeFlowGraph(params: {
     const kind = data?.kind || "unknown";
 
     if (kind === "trigger") {
-      if (data.publicReply && commentId) {
-        const replyText = interpolateTemplate(data.publicReply, vars);
+      const variations = Array.isArray(data.publicReplies)
+        ? data.publicReplies.map((s) => s.trim()).filter(Boolean)
+        : [];
+      const chosenReplyTemplate =
+        variations.length > 0
+          ? variations[Math.floor(Math.random() * variations.length)]
+          : data.publicReply;
+
+      if (chosenReplyTemplate && commentId) {
+        const replyText = interpolateTemplate(chosenReplyTemplate, vars);
         if (dryRun) {
           actionsExecuted++;
           trace.push({
@@ -649,17 +658,57 @@ export async function executeFlowGraph(params: {
           detail: "Nenhuma tag configurada",
         });
       }
-    } else if (kind === "delay") {
-      const mins = data.delayMinutes ?? 1;
+    } else if (kind === "condition") {
+      const field = data.conditionField || "has_tag";
+      const val = (data.conditionValue || "").trim().toLowerCase();
+      let passed = true;
+      if (field === "has_tag" && val) {
+        passed = contact.tags.some((t) => t.toLowerCase() === val);
+      } else if (field === "channel_equals" && val) {
+        passed = channel.toLowerCase() === val;
+      } else if (field === "message_contains" && val) {
+        passed = incomingText.toLowerCase().includes(val);
+      }
       trace.push({
         nodeId: current.id,
         label,
         kind,
-        status: dryRun ? "ok" : "skipped",
-        detail: dryRun
-          ? `[Dry-run] Aguardaria ${mins} min`
-          : `Pausa de ${mins} min (execução assíncrona encerrada neste ponto)`,
+        status: passed ? "ok" : "skipped",
+        detail: passed
+          ? `Condição atendida (${field} = "${val}")`
+          : `Condição não atendida (${field} = "${val}") — fluxo encerrado neste ramo`,
       });
+      if (!passed) {
+        continue;
+      }
+    } else if (kind === "delay") {
+      const secs = typeof data.delaySeconds === "number" ? data.delaySeconds : 0;
+      const mins = data.delayMinutes ?? 1;
+      if (secs > 0 && secs <= 15) {
+        if (!dryRun) {
+          await new Promise((resolve) => setTimeout(resolve, secs * 1000));
+        }
+        actionsExecuted++;
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: "ok",
+          detail: dryRun
+            ? `[Dry-run] Aguardaria ${secs}s (simulação de digitação)`
+            : `Aguardou ${secs}s antes da próxima mensagem`,
+        });
+      } else {
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: dryRun ? "ok" : "skipped",
+          detail: dryRun
+            ? `[Dry-run] Aguardaria ${mins} min`
+            : `Pausa de ${mins} min (execução assíncrona encerrada neste ponto)`,
+        });
+      }
     } else {
       trace.push({
         nodeId: current.id,
@@ -670,8 +719,9 @@ export async function executeFlowGraph(params: {
       });
     }
 
-    // Enqueue connected next nodes (in live mode, stop at delay to avoid blocking webhook)
-    if (kind !== "delay" || dryRun) {
+    // Enqueue connected next nodes (in live mode, stop only at long minute-based delay)
+    const isLongDelay = kind === "delay" && !(typeof data.delaySeconds === "number" && data.delaySeconds > 0 && data.delaySeconds <= 15);
+    if (!isLongDelay || dryRun) {
       const nextEdges = edges.filter((e) => e.source === current.id);
       for (const edge of nextEdges) {
         const nextNode = nodes.find((n) => n.id === edge.target);
@@ -739,26 +789,98 @@ export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
   const activeFlows = await db.orm.public.AutomationFlow.where({ active: true }).all();
   const textLower = input.incomingText.toLowerCase().trim();
 
-  const matchesChannelAndKeywords = (flow: (typeof activeFlows)[number]) => {
+  const matchesFlowRules = (flow: (typeof activeFlows)[number]) => {
     const channelOk = flow.channel === input.channel || flow.channel === "multichannel";
     if (!channelOk) return false;
-    if (!flow.keywords || flow.keywords.length === 0) return true;
-    return flow.keywords.some((kw) => kw.trim() && textLower.includes(kw.toLowerCase().trim()));
+
+    const nodes = safeParseArray<FlowNode>(flow.nodesJson);
+    const triggerNode = nodes.find((n) => n.data?.kind === "trigger") || nodes[0];
+    const tData = triggerNode?.data;
+
+    // 1. Specific Post / Video targeting for comments
+    if (tData?.targetMode === "specific" && tData.targetPostId) {
+      if (!input.postId || input.postId !== tData.targetPostId) {
+        return false;
+      }
+    }
+
+    // 2. Negative / exclude keywords (ManyChat style)
+    const excludeList = Array.isArray(tData?.excludeKeywords)
+      ? tData.excludeKeywords.map((k) => k.trim().toLowerCase()).filter(Boolean)
+      : [];
+    if (excludeList.some((ex) => textLower.includes(ex))) {
+      return false;
+    }
+
+    // 3. Keyword match mode ("any" | "contains" | "exact" | "starts_with")
+    const matchMode = tData?.matchMode || "contains";
+    if (matchMode === "any") return true;
+
+    const kws = (
+      Array.isArray(tData?.keywords) && tData.keywords.length > 0
+        ? tData.keywords
+        : flow.keywords || []
+    )
+      .map((kw) => kw.trim().toLowerCase())
+      .filter(Boolean);
+
+    if (kws.length === 0) return true;
+
+    if (matchMode === "exact") {
+      return kws.some((kw) => textLower === kw);
+    }
+    if (matchMode === "starts_with") {
+      return kws.some((kw) => textLower.startsWith(kw));
+    }
+    return kws.some((kw) => textLower.includes(kw));
   };
 
+  // Prioritize specific-post flows over "all posts" flows
+  const orderedFlows = [...activeFlows].sort((a, b) => {
+    const aNodes = safeParseArray<FlowNode>(a.nodesJson);
+    const bNodes = safeParseArray<FlowNode>(b.nodesJson);
+    const aSpec = (aNodes.find((n) => n.data?.kind === "trigger")?.data?.targetMode === "specific") ? 1 : 0;
+    const bSpec = (bNodes.find((n) => n.data?.kind === "trigger")?.data?.targetMode === "specific") ? 1 : 0;
+    return bSpec - aSpec;
+  });
+
   const matched =
-    activeFlows.find(
-      (flow) => flow.triggerType === input.triggerType && matchesChannelAndKeywords(flow)
+    orderedFlows.find(
+      (flow) => flow.triggerType === input.triggerType && matchesFlowRules(flow)
     ) ||
-    activeFlows.find((flow) => {
+    orderedFlows.find((flow) => {
       const fallbackTriggerOk =
         (input.triggerType === "ig_story_reply" && flow.triggerType === "ig_dm") ||
         (input.triggerType === "ig_dm" && flow.triggerType === "ig_story_reply");
-      return fallbackTriggerOk && matchesChannelAndKeywords(flow);
+      return fallbackTriggerOk && matchesFlowRules(flow);
     });
 
   if (!matched) {
     return { matchedFlowId: null, actionsExecuted: 0, trace: [] };
+  }
+
+  // 4. Optional "oncePerContact" check (ManyChat style)
+  const matchedTriggerNode = safeParseArray<FlowNode>(matched.nodesJson).find(
+    (n) => n.data?.kind === "trigger"
+  );
+  if (matchedTriggerNode?.data?.oncePerContact) {
+    const recentLogs = await db.orm.public.WebhookLog.where({
+      eventType: "flow.execution",
+    })
+      .orderBy((l) => l.createdAt.desc())
+      .limit(100)
+      .all();
+    const alreadyRanForContact = recentLogs.some((log) => {
+      try {
+        const p = JSON.parse(log.payloadJson) as { flowId?: string; contactId?: string };
+        return p.flowId === matched.id && p.contactId === contact.id;
+      } catch {
+        return false;
+      }
+    });
+    if (alreadyRanForContact) {
+      return { matchedFlowId: null, actionsExecuted: 0, trace: [] };
+    }
   }
 
   const findMatchedKeyword = (flow: (typeof activeFlows)[number]): string | null => {

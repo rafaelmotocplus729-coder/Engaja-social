@@ -65,18 +65,30 @@ export type FlowNodeKind =
   | "webhook"
   | "tag";
 
+export type KeywordMatchMode = "contains" | "exact" | "starts_with" | "any";
+
 export interface FlowNodeData {
   label: string;
   kind: FlowNodeKind;
   channel?: ChannelType;
   triggerType?: TriggerType;
   keywords?: string[];
+  matchMode?: KeywordMatchMode;
+  excludeKeywords?: string[];
+  targetMode?: "all" | "specific";
+  targetPostId?: string;
+  targetPostLabel?: string;
   publicReply?: string;
+  publicReplies?: string[];
+  oncePerContact?: boolean;
   messageText?: string;
   buttons?: { id: string; label: string; action: "reply" | "url"; value: string }[];
   collectField?: "whatsapp" | "email" | "name" | "custom";
   delayMinutes?: number;
+  delaySeconds?: number;
   tagName?: string;
+  conditionField?: "has_tag" | "channel_equals" | "message_contains";
+  conditionValue?: string;
   aiPrompt?: string;
   webhookUrl?: string;
   [key: string]: unknown;

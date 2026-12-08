@@ -34,13 +34,21 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  GitBranch,
+  RefreshCw,
 } from "lucide-react";
 import { useEngaja } from "@/context/engaja-context";
 import { useTheme } from "@/components/theme-provider";
 import { EngajaFlowNode, EngajaNodeType } from "@/components/flow-node";
 import { ChannelBadge } from "@/components/channel-badge";
 import { INSTAGRAM_PRESET_FLOWS } from "@/lib/mock-data";
-import { AutomationFlow, FlowNodeData, FlowNodeKind, TriggerType } from "@/types/engaja";
+import {
+  AutomationFlow,
+  FlowNodeData,
+  FlowNodeKind,
+  KeywordMatchMode,
+  TriggerType,
+} from "@/types/engaja";
 import { cn } from "@/lib/utils";
 
 const nodeTypes = { engajaNode: EngajaFlowNode };
@@ -54,6 +62,7 @@ const BLOCK_PALETTE: {
   { kind: "buttons", label: "Botões e Links", icon: MousePointerClick },
   { kind: "collect", label: "Capturar Dados", icon: UserCheck },
   { kind: "tag", label: "Aplicar Etiqueta", icon: Tag },
+  { kind: "condition", label: "Condição (Se/Senão)", icon: GitBranch },
   { kind: "delay", label: "Aguardar Tempo", icon: Clock },
   { kind: "ai_agent", label: "Assistente IA", icon: Sparkles },
   { kind: "webhook", label: "Integração Externa", icon: Link2 },
@@ -78,15 +87,22 @@ interface TestTraceStep {
 }
 
 const TRIGGER_OPTIONS: { value: TriggerType; label: string }[] = [
-  { value: "ig_comment", label: "Instagram: Comentário (ig_comment)" },
-  { value: "ig_story_reply", label: "Instagram: Resposta de Story (ig_story_reply)" },
-  { value: "ig_story_mention", label: "Instagram: Menção em Story (ig_story_mention)" },
-  { value: "ig_live_comment", label: "Instagram: Comentário em Live (ig_live_comment)" },
-  { value: "ig_dm", label: "Instagram: DM Recebida (ig_dm)" },
-  { value: "wa_message", label: "WhatsApp: Mensagem Recebida (wa_message)" },
-  { value: "wa_template", label: "WhatsApp: Template (wa_template)" },
-  { value: "msg_keyword", label: "Messenger: Palavra-chave (msg_keyword)" },
+  { value: "ig_comment", label: "Comentário (Feed / Reels)" },
+  { value: "ig_story_reply", label: "Resposta aos Stories" },
+  { value: "ig_story_mention", label: "Menção nos Stories" },
+  { value: "ig_live_comment", label: "Comentário em Live" },
+  { value: "ig_dm", label: "Mensagem no Direct" },
+  { value: "wa_message", label: "Mensagem no WhatsApp" },
+  { value: "wa_template", label: "Modelo do WhatsApp" },
+  { value: "msg_keyword", label: "Palavra-chave no Messenger" },
 ];
+
+interface ZernioPostOption {
+  id: string;
+  caption: string;
+  mediaType: string;
+  permalink: string | null;
+}
 
 interface FlowBuilderBodyProps {
   flows: AutomationFlow[];
@@ -128,6 +144,23 @@ function FlowBuilderBody({
   );
   const [savedToast, setSavedToast] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
+  const [zernioPosts, setZernioPosts] = useState<ZernioPostOption[]>([]);
+  const [loadingPosts, setLoadingPosts] = useState(false);
+
+  const loadZernioPosts = useCallback(async () => {
+    setLoadingPosts(true);
+    try {
+      const res = await fetch("/api/zernio/posts");
+      if (res.ok) {
+        const data = (await res.json()) as { posts?: ZernioPostOption[] };
+        setZernioPosts(data.posts ?? []);
+      }
+    } catch {
+      // ignore fetch error
+    } finally {
+      setLoadingPosts(false);
+    }
+  }, []);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [testingFlow, setTestingFlow] = useState(false);
   const [testModalOpen, setTestModalOpen] = useState(false);
@@ -201,7 +234,10 @@ function FlowBuilderBody({
             : undefined,
         collectField: kind === "collect" ? "whatsapp" : undefined,
         tagName: kind === "tag" ? "novo-contato" : undefined,
+        conditionField: kind === "condition" ? "has_tag" : undefined,
+        conditionValue: kind === "condition" ? "vip" : undefined,
         delayMinutes: kind === "delay" ? 5 : undefined,
+        delaySeconds: kind === "delay" ? 0 : undefined,
         aiPrompt:
           kind === "ai_agent"
             ? "Responda dúvidas e envie o link de pagamento."
@@ -465,10 +501,11 @@ function FlowBuilderBody({
               {missingIgCount > 0 && (
                 <button
                   type="button"
-                  onClick={onAddMissingIgPresets}
+                  onClick={() => setPresetsOpen(true)}
+                  title="Escolher um modelo pronto para adicionar"
                   className="text-[10px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
                 >
-                  + Modelos IG
+                  + Escolher modelo
                 </button>
               )}
             </div>
@@ -674,63 +711,250 @@ function FlowBuilderBody({
                 />
               </div>
 
-              {selectedNode.data.kind === "trigger" && (
-                <>
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
-                      Tipo de Gatilho
+              {selectedNode.data.kind === "trigger" && (() => {
+                const currentTrigger =
+                  selectedNode.data.triggerType || activeFlow?.triggerType || "ig_comment";
+                const isCommentTrigger =
+                  currentTrigger === "ig_comment" || currentTrigger === "ig_live_comment";
+                const matchMode = selectedNode.data.matchMode || "contains";
+                const targetMode = selectedNode.data.targetMode || "all";
+
+                return (
+                  <>
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                        Tipo de Gatilho
+                      </label>
+                      <select
+                        value={currentTrigger}
+                        onChange={(e) => {
+                          const nextTrigger = e.target.value as TriggerType;
+                          const nextLabel =
+                            TRIGGER_OPTIONS.find((o) => o.value === nextTrigger)?.label ||
+                            nextTrigger;
+                          updateSelectedNodeData({
+                            triggerType: nextTrigger,
+                            ...(selectedNode.data.label?.startsWith("Gatilho:")
+                              ? { label: `Gatilho: ${nextLabel}` }
+                              : {}),
+                          });
+                        }}
+                        className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                      >
+                        {TRIGGER_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {isCommentTrigger && (
+                      <div className="space-y-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
+                        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                          Onde disparar o comentário
+                        </label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSelectedNodeData({
+                                targetMode: "all",
+                                targetPostId: undefined,
+                                targetPostLabel: undefined,
+                              })
+                            }
+                            className={cn(
+                              "rounded-md border px-2 py-1.5 text-[11px] font-medium transition",
+                              targetMode === "all"
+                                ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+                                : "border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400"
+                            )}
+                          >
+                            Todos os posts/vídeos
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateSelectedNodeData({ targetMode: "specific" });
+                              if (zernioPosts.length === 0) {
+                                void loadZernioPosts();
+                              }
+                            }}
+                            className={cn(
+                              "rounded-md border px-2 py-1.5 text-[11px] font-medium transition",
+                              targetMode === "specific"
+                                ? "border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300"
+                                : "border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-400"
+                            )}
+                          >
+                            Vídeo / post específico
+                          </button>
+                        </div>
+
+                        {targetMode === "specific" && (
+                          <div className="space-y-2 pt-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                Selecionar publicação
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void loadZernioPosts()}
+                                className="inline-flex items-center gap-1 text-[10px] text-indigo-600 hover:underline dark:text-indigo-400"
+                              >
+                                <RefreshCw
+                                  className={cn("h-3 w-3", loadingPosts && "animate-spin")}
+                                />
+                                Atualizar
+                              </button>
+                            </div>
+
+                            {zernioPosts.length > 0 && (
+                              <select
+                                value={selectedNode.data.targetPostId || ""}
+                                onChange={(e) => {
+                                  const found = zernioPosts.find((p) => p.id === e.target.value);
+                                  updateSelectedNodeData({
+                                    targetPostId: e.target.value || undefined,
+                                    targetPostLabel: found?.caption || undefined,
+                                  });
+                                }}
+                                className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-white/10 dark:bg-black/40 dark:text-white"
+                              >
+                                <option value="">Escolha um post ou Reel...</option>
+                                {zernioPosts.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    [{p.mediaType}] {p.caption}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+
+                            <input
+                              type="text"
+                              value={selectedNode.data.targetPostId || ""}
+                              onChange={(e) =>
+                                updateSelectedNodeData({
+                                  targetPostId: e.target.value.trim() || undefined,
+                                })
+                              }
+                              placeholder="Ou cole o ID do post/vídeo aqui"
+                              className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 dark:border-white/10 dark:bg-black/40 dark:text-white"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                        Regra das palavras-chave
+                      </label>
+                      <select
+                        value={matchMode}
+                        onChange={(e) =>
+                          updateSelectedNodeData({
+                            matchMode: e.target.value as KeywordMatchMode,
+                          })
+                        }
+                        className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                      >
+                        <option value="contains">Contém a palavra-chave</option>
+                        <option value="exact">Mensagem exata</option>
+                        <option value="starts_with">Começa com a palavra</option>
+                        <option value="any">Qualquer mensagem / comentário</option>
+                      </select>
+                    </div>
+
+                    {matchMode !== "any" && (
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                          Palavras-chave (separadas por vírgula)
+                        </label>
+                        <input
+                          key={`${selectedNode.id}-keywords`}
+                          type="text"
+                          defaultValue={(selectedNode.data.keywords || []).join(", ")}
+                          onChange={(e) =>
+                            updateSelectedNodeData({
+                              keywords: e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            })
+                          }
+                          placeholder="EU QUERO, LINK, PREÇO"
+                          className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                        Palavras negativas / ignorar (opcional)
+                      </label>
+                      <input
+                        key={`${selectedNode.id}-exclude-keywords`}
+                        type="text"
+                        defaultValue={(selectedNode.data.excludeKeywords || []).join(", ")}
+                        onChange={(e) =>
+                          updateSelectedNodeData({
+                            excludeKeywords: e.target.value
+                              .split(",")
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          })
+                        }
+                        placeholder="reclamação, spam, cancelar"
+                        className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                      />
+                    </div>
+
+                    {isCommentTrigger && (
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                          Respostas públicas no comentário (1 por linha — anti-spam)
+                        </label>
+                        <textarea
+                          key={`${selectedNode.id}-public-replies`}
+                          rows={3}
+                          defaultValue={
+                            Array.isArray(selectedNode.data.publicReplies) &&
+                            selectedNode.data.publicReplies.length > 0
+                              ? selectedNode.data.publicReplies.join("\n")
+                              : selectedNode.data.publicReply || ""
+                          }
+                          onChange={(e) => {
+                            const lines = e.target.value
+                              .split("\n")
+                              .map((s) => s.trim())
+                              .filter(Boolean);
+                            updateSelectedNodeData({
+                              publicReplies: lines,
+                              publicReply: lines[0] || "",
+                            });
+                          }}
+                          placeholder={"Te enviei no Direct!\nOlha sua caixa de entrada 👀\nAcabei de te chamar no DM!"}
+                          className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                        />
+                      </div>
+                    )}
+
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-200/80 px-2.5 py-2 text-xs text-zinc-700 dark:border-white/[0.08] dark:text-zinc-300">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedNode.data.oncePerContact)}
+                        onChange={(e) =>
+                          updateSelectedNodeData({ oncePerContact: e.target.checked })
+                        }
+                        className="rounded border-zinc-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      Disparar apenas 1x por contato
                     </label>
-                    <select
-                      value={selectedNode.data.triggerType || activeFlow?.triggerType || "ig_comment"}
-                      onChange={(e) =>
-                        updateSelectedNodeData({
-                          triggerType: e.target.value as TriggerType,
-                        })
-                      }
-                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
-                    >
-                      {TRIGGER_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
-                      Palavras-chave (separadas por vírgula)
-                    </label>
-                    <input
-                      type="text"
-                      value={(selectedNode.data.keywords || []).join(", ")}
-                      onChange={(e) =>
-                        updateSelectedNodeData({
-                          keywords: e.target.value
-                            .split(",")
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
-                      placeholder="EU QUERO, LINK, PREÇO"
-                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
-                      Resposta pública no comentário
-                    </label>
-                    <input
-                      type="text"
-                      value={selectedNode.data.publicReply || ""}
-                      onChange={(e) =>
-                        updateSelectedNodeData({ publicReply: e.target.value })
-                      }
-                      placeholder="Te enviei no Direct!"
-                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
-                    />
-                  </div>
-                </>
-              )}
+                  </>
+                );
+              })()}
 
               {(selectedNode.data.kind === "message" ||
                 selectedNode.data.kind === "buttons" ||
@@ -918,25 +1142,87 @@ function FlowBuilderBody({
                 </div>
               )}
 
+              {selectedNode.data.kind === "condition" && (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                      Regra da condição (Se verdadeiro, continua)
+                    </label>
+                    <select
+                      value={selectedNode.data.conditionField || "has_tag"}
+                      onChange={(e) =>
+                        updateSelectedNodeData({
+                          conditionField: e.target.value as
+                            | "has_tag"
+                            | "channel_equals"
+                            | "message_contains",
+                        })
+                      }
+                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                    >
+                      <option value="has_tag">Contato possui a etiqueta</option>
+                      <option value="channel_equals">Canal é igual a</option>
+                      <option value="message_contains">Mensagem contém o texto</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                      Valor esperado
+                    </label>
+                    <input
+                      type="text"
+                      value={selectedNode.data.conditionValue || ""}
+                      onChange={(e) =>
+                        updateSelectedNodeData({ conditionValue: e.target.value })
+                      }
+                      placeholder="Ex: vip, instagram, orçamento"
+                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                    />
+                  </div>
+                </div>
+              )}
+
               {selectedNode.data.kind === "delay" && (
-                <div>
-                  <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
-                    Tempo de espera (minutos)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={selectedNode.data.delayMinutes ?? 5}
-                    onChange={(e) =>
-                      updateSelectedNodeData({
-                        delayMinutes: Math.max(
-                          1,
-                          Number.parseInt(e.target.value || "1", 10) || 1
-                        ),
-                      })
-                    }
-                    className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
-                  />
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                      Espera rápida em segundos (0–15s, ao vivo)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={15}
+                      value={selectedNode.data.delaySeconds ?? 0}
+                      onChange={(e) =>
+                        updateSelectedNodeData({
+                          delaySeconds: Math.min(
+                            15,
+                            Math.max(0, Number.parseInt(e.target.value || "0", 10) || 0)
+                          ),
+                        })
+                      }
+                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                      Ou pausa longa (minutos)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={selectedNode.data.delayMinutes ?? 5}
+                      onChange={(e) =>
+                        updateSelectedNodeData({
+                          delayMinutes: Math.max(
+                            1,
+                            Number.parseInt(e.target.value || "1", 10) || 1
+                          ),
+                        })
+                      }
+                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                    />
+                  </div>
                 </div>
               )}
 

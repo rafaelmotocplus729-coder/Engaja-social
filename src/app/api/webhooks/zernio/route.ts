@@ -283,6 +283,16 @@ export async function POST(request: NextRequest) {
 
       const commentId =
         asString(data.commentId) || asString(commentObj?.id) || undefined;
+      const postObj = asRecord(data.post) || asRecord(commentObj?.post);
+      const mediaObj = asRecord(data.media) || asRecord(commentObj?.media);
+      const postId =
+        asString(data.postId) ||
+        asString(data.mediaId) ||
+        asString(commentObj?.postId) ||
+        asString(commentObj?.mediaId) ||
+        asString(postObj?.id) ||
+        asString(mediaObj?.id) ||
+        undefined;
 
       flowResult = await runMatchingAutomationFlows({
         channel,
@@ -292,6 +302,7 @@ export async function POST(request: NextRequest) {
         externalConversationId: extConvId,
         contactId: contact.id,
         commentId,
+        postId,
       });
     }
 
