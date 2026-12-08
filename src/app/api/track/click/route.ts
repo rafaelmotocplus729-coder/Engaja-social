@@ -4,10 +4,22 @@ import { db } from "@/prisma/db";
 function sanitizeRedirectUrl(raw: string | null): string {
   if (!raw) return "/";
   const trimmed = raw.trim();
-  if (/^https?:\/\//i.test(trimmed)) {
-    return trimmed;
+  if (!trimmed || /\s/.test(trimmed)) return "/";
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed.replace(/^\/+/, "")}`;
+  try {
+    const parsed = new URL(candidate);
+    if (
+      (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+      parsed.hostname.includes(".")
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    // Malformed URL falls back to "/"
   }
-  return `https://${trimmed.replace(/^\/+/, "")}`;
+  return "/";
 }
 
 export async function GET(request: NextRequest) {
@@ -44,7 +56,30 @@ export async function GET(request: NextRequest) {
     } catch (err) {
       console.error("[TrackClick] Failed to record click:", err);
     }
+  } else if (
+    triggerType === "campaign_broadcast" ||
+    contactId ||
+    conversationId
+  ) {
+    try {
+      await db.orm.public.WebhookLog.create({
+        channel,
+        eventType: "campaign.link_click",
+        payloadJson: JSON.stringify({
+          contactId: contactId || null,
+          conversationId: conversationId || null,
+          triggerType: triggerType || null,
+          url: targetUrl,
+          clickedAt: new Date().toISOString(),
+        }),
+        processed: true,
+      });
+    } catch (err) {
+      console.error("[TrackClick] Failed to record campaign click:", err);
+    }
   }
 
-  return NextResponse.redirect(targetUrl, { status: 302 });
+  const redirectTarget =
+    targetUrl === "/" ? new URL("/", request.url) : targetUrl;
+  return NextResponse.redirect(redirectTarget, { status: 302 });
 }

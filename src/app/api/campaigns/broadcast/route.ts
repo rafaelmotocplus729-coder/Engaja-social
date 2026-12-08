@@ -59,6 +59,8 @@ export async function GET() {
         sentCount: Number(data.sentCount ?? 0),
         skippedCount: Number(data.skippedCount ?? 0),
         failedCount: Number(data.failedCount ?? 0),
+        linkUrl: data.linkUrl ? String(data.linkUrl) : null,
+        linkMode: data.linkMode ? String(data.linkMode) : null,
         results: Array.isArray(data.results) ? data.results : [],
       };
     });
@@ -96,6 +98,7 @@ export async function POST(request: NextRequest) {
       cooldownHours?: number;
       buttonLabel?: string;
       buttonUrl?: string;
+      linkMode?: "button" | "text" | "both" | "none";
     };
 
     const campaignName = String(body.name || "Campanha 24h").trim();
@@ -107,8 +110,48 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const buttonLabel = body.buttonLabel?.trim() || "";
-    const buttonTargetUrl = body.buttonUrl ? normalizeUrl(body.buttonUrl) : "";
+    const linkMode: "button" | "text" | "both" | "none" =
+      body.linkMode === "button" ||
+      body.linkMode === "text" ||
+      body.linkMode === "both" ||
+      body.linkMode === "none"
+        ? body.linkMode
+        : body.buttonUrl?.trim()
+          ? "button"
+          : "none";
+
+    let buttonTargetUrl = "";
+    if (linkMode !== "none" && body.buttonUrl && body.buttonUrl.trim()) {
+      const normalized = normalizeUrl(body.buttonUrl);
+      let isValidUrl = false;
+      if (!/\s/.test(normalized)) {
+        try {
+          const parsed = new URL(normalized);
+          isValidUrl =
+            (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+            parsed.hostname.includes(".") &&
+            !parsed.hostname.startsWith(".") &&
+            !parsed.hostname.endsWith(".");
+        } catch {
+          isValidUrl = false;
+        }
+      }
+      if (!isValidUrl) {
+        return NextResponse.json(
+          {
+            error:
+              "URL do link inválida. Verifique se o link está completo (ex: https://meet.google.com/xxx-yyyy-zzz).",
+          },
+          { status: 400 }
+        );
+      }
+      buttonTargetUrl = normalized;
+    }
+
+    const usesButton = linkMode === "button" || linkMode === "both";
+    const usesTextLink = linkMode === "text" || linkMode === "both";
+    const buttonLabel = body.buttonLabel?.trim() || (usesButton && buttonTargetUrl ? "Acessar Link" : "");
+    const buttonTitle = (buttonLabel || "Acessar Link").trim().slice(0, 20);
 
     const evaluation = await evaluateCampaignAudience({
       channel: body.channel,
@@ -173,13 +216,18 @@ export async function POST(request: NextRequest) {
         continue;
       }
 
-      const personalizedText = messageTemplate
+      let personalizedText = messageTemplate
         .replace(/\{\{\s*contact\.name\s*\}\}/gi, recipient.contactName)
         .replace(/\{\{\s*contact\.handle\s*\}\}/gi, recipient.contactHandle)
         .replace(/\{\{\s*contact\.channel\s*\}\}/gi, recipient.channel);
 
+      if (usesTextLink && buttonTargetUrl && !personalizedText.includes(buttonTargetUrl)) {
+        personalizedText = `${personalizedText}\n\n${buttonTargetUrl}`;
+      }
+
       let buttonsPayload: Array<Record<string, unknown>> | undefined;
-      if (buttonLabel && buttonTargetUrl) {
+      let trackedUrl = "";
+      if (usesButton && buttonTargetUrl) {
         const qs = new URLSearchParams({
           u: buttonTargetUrl,
           ch: recipient.channel,
@@ -187,22 +235,50 @@ export async function POST(request: NextRequest) {
           v: recipient.conversationId,
           t: "campaign_broadcast",
         });
-        const trackedUrl = `${getPublicBaseUrl()}/api/track/click?${qs.toString()}`;
+        trackedUrl = `${getPublicBaseUrl()}/api/track/click?${qs.toString()}`;
         buttonsPayload = [
           {
-            type: "web_url",
-            title: buttonLabel,
+            type: "url",
+            title: buttonTitle,
             url: trackedUrl,
           },
         ];
       }
 
+      const zernioMessageText = buttonsPayload
+        ? personalizedText.slice(0, 640)
+        : personalizedText;
+
       try {
-        const zRes = await sendZernioMessage({
-          conversationId: recipient.externalConversationId,
-          message: personalizedText,
-          ...(buttonsPayload ? { buttons: buttonsPayload } : {}),
-        });
+        let zRes: { data?: { id?: string }; id?: string } | undefined;
+        let sentWithButtons = Boolean(buttonsPayload);
+        let persistedContent = zernioMessageText;
+
+        try {
+          zRes = await sendZernioMessage({
+            conversationId: recipient.externalConversationId,
+            message: zernioMessageText,
+            ...(buttonsPayload ? { buttons: buttonsPayload } : {}),
+          });
+        } catch (buttonErr) {
+          if (!buttonsPayload) {
+            throw buttonErr;
+          }
+          console.warn(
+            `[Broadcast] Zernio button send failed for ${recipient.contactHandle}, retrying as plain text:`,
+            buttonErr
+          );
+          const fallbackMessage = personalizedText.includes(buttonTargetUrl)
+            ? personalizedText
+            : `${personalizedText}\n\n${buttonTitle}: ${trackedUrl}`;
+          zRes = await sendZernioMessage({
+            conversationId: recipient.externalConversationId,
+            message: fallbackMessage,
+          });
+          sentWithButtons = false;
+          persistedContent = fallbackMessage;
+        }
+
         const zMsgId: string | undefined = zRes?.data?.id || zRes?.id;
         const now = new Date();
 
@@ -210,15 +286,16 @@ export async function POST(request: NextRequest) {
           conversationId: recipient.conversationId,
           externalId: zMsgId || null,
           sender: "bot",
-          content: personalizedText,
-          type: buttonsPayload ? "card" : "text",
+          content: persistedContent,
+          type: sentWithButtons ? "card" : "text",
           sentAt: now,
           metadataJson: JSON.stringify({
             sentAt: now.toISOString(),
             campaignName,
             sourceType: "campaign_broadcast",
-            ...(buttonsPayload
-              ? { buttons: [{ label: buttonLabel, url: buttonTargetUrl }] }
+            linkMode,
+            ...(sentWithButtons
+              ? { buttons: [{ label: buttonTitle, url: buttonTargetUrl }] }
               : {}),
           }),
         });
@@ -226,7 +303,7 @@ export async function POST(request: NextRequest) {
         await db.orm.public.Conversation.where({
           id: recipient.conversationId,
         }).update({
-          lastMessagePreview: personalizedText,
+          lastMessagePreview: persistedContent,
           lastMessageAt: now,
         });
 
@@ -270,6 +347,8 @@ export async function POST(request: NextRequest) {
         failedCount,
         remainingEligibleCount,
         sentContactIds,
+        linkUrl: buttonTargetUrl || null,
+        linkMode,
         results,
         executedAt: new Date().toISOString(),
       }),

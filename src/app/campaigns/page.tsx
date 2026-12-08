@@ -12,6 +12,11 @@ import {
   RefreshCw,
   History,
   Link2,
+  Video,
+  Sparkles,
+  ExternalLink,
+  MessageSquare,
+  X,
 } from "lucide-react";
 import { ChannelBadge } from "@/components/channel-badge";
 import { ChannelType } from "@/types/engaja";
@@ -59,6 +64,76 @@ interface CampaignHistoryItem {
   failedCount: number;
 }
 
+type LinkMode = "both" | "button" | "text" | "none";
+
+interface CampaignPreset {
+  id: string;
+  label: string;
+  campaignName: string;
+  message: string;
+  buttonLabel: string;
+  linkMode: LinkMode;
+}
+
+const CAMPAIGN_PRESETS: CampaignPreset[] = [
+  {
+    id: "meet",
+    label: "Aula ao Vivo (Google Meet)",
+    campaignName: "Convite Aula ao Vivo (Meet)",
+    message:
+      "Oi {{contact.name}}! Nossa aula ao vivo já vai começar. Toque no link abaixo para entrar na sala do Google Meet 👇",
+    buttonLabel: "Entrar na Aula",
+    linkMode: "both",
+  },
+  {
+    id: "followup",
+    label: "Follow-up 24h",
+    campaignName: "Follow-up 24h",
+    message:
+      "Oi {{contact.name}}! Vi que você interagiu com a gente recentemente. Posso te ajudar com mais alguma informação?",
+    buttonLabel: "",
+    linkMode: "none",
+  },
+  {
+    id: "offer",
+    label: "Oferta / Checkout",
+    campaignName: "Oferta Especial 24h",
+    message:
+      "Oi {{contact.name}}! Separei uma condição especial para você garantir sua vaga hoje. Confira no botão abaixo 👇",
+    buttonLabel: "Ver Oferta",
+    linkMode: "button",
+  },
+];
+
+const LINK_MODE_OPTIONS: Array<{
+  value: LinkMode;
+  label: string;
+  hint: string;
+  recommended?: boolean;
+}> = [
+  {
+    value: "both",
+    label: "Botão + Link no texto",
+    hint: "Envia botão rastreado e inclui o link no texto como backup (ideal para Google Meet).",
+    recommended: true,
+  },
+  {
+    value: "button",
+    label: "Apenas Botão rastreado",
+    hint: "Exibe um botão clicável abaixo da mensagem com rastreamento de cliques.",
+  },
+  {
+    value: "text",
+    label: "Link direto no texto",
+    hint: "Adiciona a URL diretamente no final da mensagem sem botão.",
+  },
+  {
+    value: "none",
+    label: "Sem link",
+    hint: "Envia apenas a mensagem de texto na DM.",
+  },
+];
+
 const SOURCE_LABELS: Record<string, string> = {
   dm: "DM",
   story_reply: "Resposta ao Story",
@@ -66,6 +141,98 @@ const SOURCE_LABELS: Record<string, string> = {
   comment: "Comentário",
   live_comment: "Comentário em Live",
 };
+
+const BROADCAST_DELAY_MS = 650;
+const META_BUTTON_LABEL_LIMIT = 20;
+
+interface UrlValidationResult {
+  isEmpty: boolean;
+  isValid: boolean;
+  normalized: string;
+  isGoogleMeet: boolean;
+  error: string | null;
+}
+
+function validateDestinationUrl(raw: string): UrlValidationResult {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      isEmpty: true,
+      isValid: false,
+      normalized: "",
+      isGoogleMeet: false,
+      error: null,
+    };
+  }
+
+  if (/\s/.test(trimmed)) {
+    return {
+      isEmpty: false,
+      isValid: false,
+      normalized: "",
+      isGoogleMeet: false,
+      error: "O link não pode conter espaços.",
+    };
+  }
+
+  const withProtocol = /^https?:\/\//i.test(trimmed)
+    ? trimmed.replace(/^http:\/\//i, "https://")
+    : `https://${trimmed.replace(/^\/+/, "")}`;
+
+  try {
+    const parsed = new URL(withProtocol);
+    const host = parsed.hostname.toLowerCase();
+    const hasValidDomain =
+      host.includes(".") &&
+      !host.startsWith(".") &&
+      !host.endsWith(".") &&
+      host.split(".").every((part) => part.length > 0);
+
+    if (!hasValidDomain) {
+      return {
+        isEmpty: false,
+        isValid: false,
+        normalized: "",
+        isGoogleMeet: false,
+        error: "Informe um domínio válido (ex: https://meet.google.com/abc-defg-hij).",
+      };
+    }
+
+    return {
+      isEmpty: false,
+      isValid: true,
+      normalized: withProtocol,
+      isGoogleMeet: host === "meet.google.com" || host.endsWith(".meet.google.com"),
+      error: null,
+    };
+  } catch {
+    return {
+      isEmpty: false,
+      isValid: false,
+      normalized: "",
+      isGoogleMeet: false,
+      error: "Formato de link inválido (ex: https://meet.google.com/abc-defg-hij).",
+    };
+  }
+}
+
+function appendUrlToText(baseText: string, url: string): string {
+  const cleanText = baseText.trim();
+  if (!url) return cleanText;
+  if (cleanText.includes(url)) return cleanText;
+  return cleanText ? `${cleanText}\n\n${url}` : url;
+}
+
+function formatHistoryDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date);
+}
 
 export default function CampaignsPage() {
   const [channel, setChannel] = useState<string>("instagram");
@@ -78,13 +245,16 @@ export default function CampaignsPage() {
   const [loadingPreview, setLoadingPreview] = useState<boolean>(true);
   const [viewTab, setViewTab] = useState<"eligible" | "blocked">("eligible");
 
+  const [activePresetId, setActivePresetId] = useState<string>("followup");
   const [campaignName, setCampaignName] = useState<string>("Follow-up 24h");
   const [message, setMessage] = useState<string>(
     "Oi {{contact.name}}! Vi que você interagiu com a gente recentemente. Posso te ajudar com mais alguma informação?"
   );
+  const [linkMode, setLinkMode] = useState<LinkMode>("none");
   const [buttonLabel, setButtonLabel] = useState<string>("");
   const [buttonUrl, setButtonUrl] = useState<string>("");
 
+  const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
   const [sending, setSending] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -169,6 +339,17 @@ export default function CampaignsPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!confirmOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !sending) {
+        setConfirmOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmOpen, sending]);
+
   const eligibleList = useMemo(
     () => (preview?.recipients ?? []).filter((r) => r.eligible),
     [preview]
@@ -179,26 +360,105 @@ export default function CampaignsPage() {
     [preview]
   );
 
-  const handleBroadcast = async (e: React.FormEvent) => {
+  const urlValidation = useMemo(() => validateDestinationUrl(buttonUrl), [buttonUrl]);
+
+  const usesButton = linkMode === "button" || linkMode === "both";
+  const usesTextLink = linkMode === "text" || linkMode === "both";
+  const usesLink = linkMode !== "none";
+
+  const trimmedButtonLabel = buttonLabel.trim();
+  const buttonLabelLength = trimmedButtonLabel.length;
+  const buttonLabelTooLong = buttonLabelLength > META_BUTTON_LABEL_LIMIT;
+  const buttonLabelMissing = usesButton && buttonLabelLength === 0;
+
+  const sampleRecipient = eligibleList[0];
+  const sampleName = sampleRecipient?.contactName || "Maria Silva";
+  const sampleHandle = sampleRecipient?.contactHandle || "@mariasilva";
+  const sampleChannel = sampleRecipient?.channel || (channel !== "all" ? channel : "instagram");
+
+  const finalMessagePayload = useMemo(() => {
+    const trimmed = message.trim();
+    if (usesTextLink && urlValidation.isValid) {
+      return appendUrlToText(trimmed, urlValidation.normalized);
+    }
+    return trimmed;
+  }, [message, usesTextLink, urlValidation]);
+
+  const renderedPreviewText = useMemo(() => {
+    const base = message
+      .replace(/\{\{\s*contact\.name\s*\}\}/gi, sampleName)
+      .replace(/\{\{\s*contact\.handle\s*\}\}/gi, sampleHandle)
+      .replace(/\{\{\s*contact\.channel\s*\}\}/gi, sampleChannel)
+      .trim();
+    return base;
+  }, [message, sampleName, sampleHandle, sampleChannel]);
+
+  const previewCharLimit = usesButton ? 640 : 1000;
+  const previewFullLength = useMemo(() => {
+    if (usesTextLink && urlValidation.isValid && !renderedPreviewText.includes(urlValidation.normalized)) {
+      return renderedPreviewText
+        ? `${renderedPreviewText}\n\n${urlValidation.normalized}`.length
+        : urlValidation.normalized.length;
+    }
+    return renderedPreviewText.length;
+  }, [renderedPreviewText, usesTextLink, urlValidation]);
+
+  const eligibleCount = preview?.eligibleCount ?? 0;
+  const maxPerRun = preview?.maxPerRun ?? 50;
+  const batchCount = Math.min(eligibleCount, maxPerRun);
+  const estimatedSeconds = Math.max(1, Math.round((batchCount * BROADCAST_DELAY_MS) / 1000));
+  const hasMultipleBatches = eligibleCount > maxPerRun;
+
+  const hasInvalidLinkState =
+    usesLink && ((!urlValidation.isEmpty && !urlValidation.isValid) || urlValidation.isEmpty);
+
+  const canSubmit =
+    !sending &&
+    Boolean(preview) &&
+    eligibleCount > 0 &&
+    Boolean(preview?.zernioConfigured) &&
+    Boolean(message.trim()) &&
+    !hasInvalidLinkState &&
+    !buttonLabelTooLong &&
+    !buttonLabelMissing;
+
+  const applyPreset = (preset: CampaignPreset) => {
+    setActivePresetId(preset.id);
+    setCampaignName(preset.campaignName);
+    setMessage(preset.message);
+    setButtonLabel(preset.buttonLabel);
+    setLinkMode(preset.linkMode);
+  };
+
+  const handleOpenConfirm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!preview || preview.eligibleCount === 0 || !message.trim()) return;
+    if (!canSubmit) return;
+    setConfirmOpen(true);
+  };
+
+  const executeBroadcast = async () => {
+    if (!canSubmit) return;
 
     setSending(true);
     setFeedback(null);
     try {
+      const payloadButtonLabel = usesButton ? trimmedButtonLabel : undefined;
+      const payloadButtonUrl =
+        usesButton && urlValidation.isValid ? urlValidation.normalized : undefined;
+
       const res = await fetch("/api/campaigns/broadcast", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: campaignName.trim() || "Campanha 24h",
-          message: message.trim(),
+          message: finalMessagePayload,
           channel,
           status,
           tag,
           search,
           cooldownHours,
-          buttonLabel: buttonLabel.trim() || undefined,
-          buttonUrl: buttonUrl.trim() || undefined,
+          buttonLabel: payloadButtonLabel,
+          buttonUrl: payloadButtonUrl,
         }),
       });
 
@@ -226,6 +486,7 @@ export default function CampaignsPage() {
       });
     } finally {
       setSending(false);
+      setConfirmOpen(false);
     }
   };
 
@@ -271,7 +532,7 @@ export default function CampaignsPage() {
                 <strong>Opt-out e pausa:</strong> contatos com automação pausada ou que enviaram &quot;parar&quot;, &quot;sair&quot;, &quot;stop&quot; ou &quot;cancelar&quot; são ignorados.
               </li>
               <li>
-                <strong>Cadência segura:</strong> envio sequencial com intervalo entre mensagens e máximo de {preview?.maxPerRun ?? 50} contatos por lote.
+                <strong>Cadência segura:</strong> envio sequencial com intervalo entre mensagens e máximo de {maxPerRun} contatos por lote.
               </li>
             </ul>
           </div>
@@ -388,8 +649,13 @@ export default function CampaignsPage() {
             Elegíveis agora (Janela 23h aberta)
           </p>
           <p className="mt-1 text-2xl font-semibold text-emerald-700 dark:text-emerald-300">
-            {preview?.eligibleCount ?? 0}
+            {eligibleCount}
           </p>
+          {hasMultipleBatches && (
+            <p className="mt-1 text-[11px] font-medium text-emerald-700/90 dark:text-emerald-300/90">
+              {maxPerRun} por lote — os demais serão liberados no próximo disparo
+            </p>
+          )}
         </div>
         <div className="rounded-xl border border-rose-500/25 bg-rose-500/[0.03] p-4 dark:bg-rose-500/[0.06]">
           <p className="text-xs font-medium text-rose-700 dark:text-rose-300">
@@ -404,12 +670,41 @@ export default function CampaignsPage() {
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Composer */}
         <form
-          onSubmit={handleBroadcast}
+          onSubmit={handleOpenConfirm}
           className="space-y-4 rounded-xl border border-zinc-200/80 bg-white p-5 dark:border-white/[0.07] dark:bg-[#111216] lg:col-span-5"
         >
-          <h2 className="text-base font-semibold text-zinc-900 dark:text-white">
-            Mensagem da Campanha
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-zinc-900 dark:text-white">
+              Mensagem da Campanha
+            </h2>
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2 py-0.5 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
+              <Sparkles className="h-3 w-3" />
+              Modelos rápidos
+            </span>
+          </div>
+
+          {/* 1. Quick Campaign Presets */}
+          <div className="flex flex-wrap gap-1.5">
+            {CAMPAIGN_PRESETS.map((preset) => {
+              const isActive = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition",
+                    isActive
+                      ? "border-indigo-600 bg-indigo-600 text-white shadow-xs"
+                      : "border-zinc-200 bg-zinc-50 text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50/60 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-300 dark:hover:bg-white/[0.07]"
+                  )}
+                >
+                  {preset.id === "meet" && <Video className="h-3.5 w-3.5" />}
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
 
           <div>
             <label className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400">
@@ -435,7 +730,7 @@ export default function CampaignsPage() {
                     key={v}
                     type="button"
                     onClick={() => setMessage((prev) => `${prev} ${v}`.trim())}
-                    className="rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-mono text-zinc-700 hover:bg-zinc-200 dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300"
+                    className="rounded border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-700 hover:bg-zinc-200 dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300"
                   >
                     {v}
                   </button>
@@ -443,7 +738,7 @@ export default function CampaignsPage() {
               </div>
             </div>
             <textarea
-              rows={5}
+              rows={4}
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               placeholder="Escreva a mensagem que será enviada na DM..."
@@ -452,26 +747,197 @@ export default function CampaignsPage() {
             />
           </div>
 
-          <div className="space-y-2 rounded-lg border border-zinc-200/80 bg-zinc-50/60 p-3 dark:border-white/[0.07] dark:bg-white/[0.02]">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
-              <Link2 className="h-3.5 w-3.5" />
-              Botão com link rastreado (opcional)
+          {/* 2. Dedicated, Error-Proof Link Section */}
+          <div className="space-y-3 rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3.5 dark:border-white/[0.07] dark:bg-white/[0.02]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                <Link2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                Link da Aula / Destino (opcional)
+              </div>
+              {usesLink && urlValidation.isGoogleMeet && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                  Google Meet detectado ✓
+                </span>
+              )}
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <input
-                type="text"
-                value={buttonLabel}
-                onChange={(e) => setButtonLabel(e.target.value)}
-                placeholder="Texto do botão (ex: Ver oferta)"
-                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
-              />
-              <input
-                type="text"
-                value={buttonUrl}
-                onChange={(e) => setButtonUrl(e.target.value)}
-                placeholder="https://seusite.com"
-                className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
-              />
+
+            {/* Mode selector pills */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {LINK_MODE_OPTIONS.map((opt) => {
+                const selected = linkMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => setLinkMode(opt.value)}
+                    className={cn(
+                      "flex flex-col items-start rounded-lg border px-2.5 py-2 text-left transition",
+                      selected
+                        ? "border-indigo-600 bg-indigo-600/10 text-indigo-700 dark:border-indigo-500 dark:bg-indigo-500/15 dark:text-indigo-300"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-400 dark:hover:bg-white/[0.06]"
+                    )}
+                  >
+                    <span className="text-[11px] font-semibold leading-tight">
+                      {opt.label}
+                    </span>
+                    {opt.recommended && (
+                      <span className="mt-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        Recomendado p/ Meet
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+              {LINK_MODE_OPTIONS.find((o) => o.value === linkMode)?.hint}
+            </p>
+
+            {usesLink && (
+              <div className="space-y-2.5 pt-1">
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                    URL de destino
+                  </label>
+                  <input
+                    type="text"
+                    value={buttonUrl}
+                    onChange={(e) => setButtonUrl(e.target.value)}
+                    placeholder="https://meet.google.com/abc-defg-hij"
+                    className={cn(
+                      "w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 dark:bg-white/[0.04] dark:text-white",
+                      urlValidation.error
+                        ? "border-rose-500 focus:outline-none focus:ring-1 focus:ring-rose-500"
+                        : urlValidation.isValid
+                        ? "border-emerald-500/60"
+                        : "border-zinc-200 dark:border-white/10"
+                    )}
+                  />
+                  {urlValidation.error && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                      {urlValidation.error}
+                    </p>
+                  )}
+                  {urlValidation.isEmpty && (
+                    <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                      Cole o link de destino acima para liberar o disparo, ou mude para &quot;Sem link&quot;.
+                    </p>
+                  )}
+                </div>
+
+                {usesButton && (
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="text-[11px] font-medium text-zinc-600 dark:text-zinc-400">
+                        Texto do botão
+                      </label>
+                      <span
+                        className={cn(
+                          "font-mono text-[11px] font-semibold",
+                          buttonLabelTooLong
+                            ? "text-rose-600 dark:text-rose-400"
+                            : buttonLabelLength >= 17
+                            ? "text-amber-600 dark:text-amber-400"
+                            : "text-zinc-500 dark:text-zinc-400"
+                        )}
+                      >
+                        {buttonLabelLength}/{META_BUTTON_LABEL_LIMIT}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={buttonLabel}
+                      onChange={(e) => setButtonLabel(e.target.value)}
+                      placeholder="Ex: Entrar na Aula"
+                      className={cn(
+                        "w-full rounded-lg border bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 dark:bg-white/[0.04] dark:text-white",
+                        buttonLabelTooLong || buttonLabelMissing
+                          ? "border-rose-500/70"
+                          : "border-zinc-200 dark:border-white/10"
+                      )}
+                    />
+                    <p
+                      className={cn(
+                        "mt-1 text-[11px]",
+                        buttonLabelTooLong
+                          ? "font-medium text-rose-600 dark:text-rose-400"
+                          : "text-zinc-500 dark:text-zinc-400"
+                      )}
+                    >
+                      {buttonLabelTooLong
+                        ? `Excedeu ${META_BUTTON_LABEL_LIMIT} caracteres! A Meta rejeita botões maiores que 20 caracteres.`
+                        : "Máx. 20 caracteres (regra da Meta)"}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 3. Live Instagram DM Preview */}
+          <div className="space-y-2 rounded-lg border border-zinc-200/80 bg-zinc-50/70 p-3.5 dark:border-white/[0.07] dark:bg-white/[0.02]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800 dark:text-zinc-200">
+                <MessageSquare className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                Prévia no Direct (Instagram)
+              </div>
+              <span
+                className={cn(
+                  "font-mono text-[11px] font-medium",
+                  previewFullLength > previewCharLimit
+                    ? "text-rose-600 dark:text-rose-400"
+                    : previewFullLength > previewCharLimit * 0.85
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-zinc-500 dark:text-zinc-400"
+                )}
+              >
+                {previewFullLength}/{previewCharLimit}
+              </span>
+            </div>
+
+            {previewFullLength > previewCharLimit && (
+              <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                {usesButton
+                  ? "Mensagens com botão têm limite de 640 caracteres na Meta."
+                  : "Mensagem excedeu o limite de 1000 caracteres."}
+              </p>
+            )}
+
+            <div className="rounded-xl border border-zinc-200/80 bg-white p-3 dark:border-white/10 dark:bg-[#17191f]">
+              <div className="mb-2 flex items-center gap-2 border-b border-zinc-100 pb-2 dark:border-white/[0.06]">
+                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-[11px] font-semibold text-white">
+                  {sampleName.charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-xs font-semibold text-zinc-900 dark:text-white">
+                    {sampleName}
+                  </p>
+                  <p className="truncate text-[10px] text-zinc-500 dark:text-zinc-400">
+                    {sampleHandle}
+                  </p>
+                </div>
+              </div>
+
+              <div className="ml-auto max-w-[92%] overflow-hidden rounded-2xl rounded-br-sm border border-indigo-500/20 bg-indigo-600/[0.08] dark:bg-indigo-500/[0.14]">
+                <div className="space-y-1.5 px-3 py-2.5 text-xs leading-relaxed text-zinc-800 dark:text-zinc-100">
+                  <p className="whitespace-pre-wrap break-words">
+                    {renderedPreviewText || "Sua mensagem aparecerá aqui..."}
+                  </p>
+                  {usesTextLink && urlValidation.isValid && !renderedPreviewText.includes(urlValidation.normalized) && (
+                    <p className="break-all font-medium text-indigo-600 underline dark:text-indigo-400">
+                      {urlValidation.normalized}
+                    </p>
+                  )}
+                </div>
+
+                {usesButton && (
+                  <div className="flex items-center justify-center gap-1.5 border-t border-indigo-500/20 bg-white/80 px-3 py-2 text-xs font-semibold text-indigo-600 dark:bg-white/[0.04] dark:text-indigo-400">
+                    <span>{trimmedButtonLabel || "Abrir link"}</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
@@ -490,23 +956,20 @@ export default function CampaignsPage() {
 
           <button
             type="submit"
-            disabled={
-              sending ||
-              !preview ||
-              preview.eligibleCount === 0 ||
-              !preview.zernioConfigured ||
-              !message.trim()
-            }
+            disabled={!canSubmit}
             className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send className="h-4 w-4" />
             {sending
               ? "Enviando com cadência segura..."
-              : `Disparar para ${Math.min(
-                  preview?.eligibleCount ?? 0,
-                  preview?.maxPerRun ?? 50
-                )} elegíveis`}
+              : `Disparar para ${batchCount} elegíveis`}
           </button>
+
+          {hasMultipleBatches && (
+            <p className="text-center text-[11px] text-zinc-500 dark:text-zinc-400">
+              Lote limitado a {maxPerRun} por disparo — os demais serão liberados no próximo disparo.
+            </p>
+          )}
         </form>
 
         {/* Compliance Audit Table */}
@@ -543,7 +1006,7 @@ export default function CampaignsPage() {
             </div>
           </div>
 
-          <div className="max-h-[400px] space-y-2 overflow-y-auto pr-1">
+          <div className="max-h-[560px] space-y-2 overflow-y-auto pr-1">
             {(viewTab === "eligible" ? eligibleList : blockedList).length === 0 ? (
               <p className="py-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
                 {viewTab === "eligible"
@@ -613,11 +1076,16 @@ export default function CampaignsPage() {
                 key={item.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200/70 px-3 py-2.5 text-xs dark:border-white/[0.06]"
               >
-                <div>
-                  <p className="font-semibold text-zinc-900 dark:text-white">
-                    {item.name}
-                  </p>
-                  <p className="mt-0.5 text-zinc-500 dark:text-zinc-400">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-zinc-900 dark:text-white">
+                      {item.name}
+                    </p>
+                    <span className="text-[11px] text-zinc-400 dark:text-zinc-500">
+                      {formatHistoryDate(item.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-zinc-500 dark:text-zinc-400">
                     {item.messagePreview}
                   </p>
                 </div>
@@ -639,6 +1107,117 @@ export default function CampaignsPage() {
           </div>
         )}
       </div>
+
+      {/* 4. Pre-flight Confirmation Modal */}
+      {confirmOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!sending) setConfirmOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-modal-title"
+            className="w-full max-w-md space-y-4 rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-white/10 dark:bg-[#111216]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="confirm-modal-title"
+                  className="text-base font-semibold text-zinc-900 dark:text-white"
+                >
+                  Confirmar Disparo em Lote
+                </h3>
+                <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                  Revise os detalhes antes de iniciar o envio na API oficial.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => setConfirmOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 disabled:opacity-50 dark:hover:bg-white/[0.06] dark:hover:text-zinc-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs dark:border-white/[0.07] dark:bg-white/[0.03]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500 dark:text-zinc-400">Campanha</span>
+                <span className="font-semibold text-zinc-900 dark:text-white">
+                  {campaignName.trim() || "Campanha 24h"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500 dark:text-zinc-400">Destinatários</span>
+                <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                  {hasMultipleBatches
+                    ? `${batchCount} de ${eligibleCount} elegíveis — Lote 1`
+                    : `${batchCount} contato${batchCount === 1 ? "" : "s"}`}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-500 dark:text-zinc-400">Duração estimada</span>
+                <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                  ~{estimatedSeconds}s (cadência segura)
+                </span>
+              </div>
+              {usesLink && urlValidation.isValid && (
+                <div className="flex items-start justify-between gap-2 pt-1 border-t border-zinc-200/70 dark:border-white/[0.06]">
+                  <span className="shrink-0 text-zinc-500 dark:text-zinc-400">Link</span>
+                  <span className="truncate font-mono text-[11px] text-indigo-600 dark:text-indigo-400">
+                    {urlValidation.normalized}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.06] p-3 text-xs text-zinc-700 dark:text-zinc-300">
+              <p className="mb-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
+                Resumo de Compliance Meta
+              </p>
+              <ul className="space-y-1 text-[11px]">
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  Janela segura de {preview?.safeWindowHours ?? 23}h revalidada antes de cada envio
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  Comentários públicos não liberam envio na DM
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  Opt-outs e automações pausadas bloqueados
+                </li>
+              </ul>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => setConfirmOpen(false)}
+                className="rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-300 dark:hover:bg-white/[0.06]"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void executeBroadcast()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {sending ? "Disparando lote..." : "Confirmar e Disparar"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
