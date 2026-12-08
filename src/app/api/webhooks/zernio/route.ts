@@ -188,54 +188,10 @@ export async function POST(request: NextRequest) {
         asString(accountObj?.accountId) ||
         asString(data.accountId);
 
-      if (!conv) {
-        conv = await db.orm.public.Conversation.create({
-          contactId: contact.id,
-          externalId: extConvId,
-          accountId,
-          channel,
-          unreadCount: 1,
-          automationPaused: false,
-          window24hOpen: true,
-          lastMessagePreview: incomingText || "[Nova mensagem]",
-          lastMessageAt: eventTimestamp,
-        });
-      } else {
-        conv =
-          (await db.orm.public.Conversation.where({ id: conv.id }).update({
-            unreadCount: conv.unreadCount + 1,
-            lastMessagePreview: incomingText || conv.lastMessagePreview,
-            lastMessageAt: eventTimestamp,
-          })) || conv;
-      }
-
-      const extMsgId =
-        asString(msgObj?.id) ||
-        asString(data.messageId) ||
-        (!msgObj ? asString(data.id) : null);
-      const existingMsg = extMsgId
-        ? await db.orm.public.Message.where({ externalId: extMsgId }).first()
-        : null;
-
       const storyReplyData =
         metadataObj?.storyReply ?? msgObj?.storyReply ?? data.storyReply;
       const storyMentionData =
         metadataObj?.storyMention ?? msgObj?.storyMention ?? data.storyMention;
-
-      if (!existingMsg && incomingText) {
-        await db.orm.public.Message.create({
-          conversationId: conv.id,
-          externalId: extMsgId,
-          sender: "contact",
-          content: incomingText,
-          type: "text",
-          sentAt: eventTimestamp,
-          metadataJson: JSON.stringify({
-            sentAt: eventTimestamp.toISOString(),
-            storyReply: storyReplyData,
-          }),
-        });
-      }
 
       const isLiveComment =
         eventLower.includes("live_comment") ||
@@ -252,6 +208,64 @@ export async function POST(request: NextRequest) {
         (Boolean(storyReplyData) ||
           eventLower.includes("story_reply") ||
           eventLower.includes("story"));
+
+      const sourceType = isLiveComment
+        ? "live_comment"
+        : isComment
+        ? "comment"
+        : isStoryMention
+        ? "story_mention"
+        : isStoryReply
+        ? "story_reply"
+        : "dm";
+      const opens24hWindow = !isComment && !isLiveComment;
+
+      if (!conv) {
+        conv = await db.orm.public.Conversation.create({
+          contactId: contact.id,
+          externalId: extConvId,
+          accountId,
+          channel,
+          unreadCount: 1,
+          automationPaused: false,
+          window24hOpen: opens24hWindow,
+          lastMessagePreview: incomingText || "[Nova mensagem]",
+          lastMessageAt: eventTimestamp,
+        });
+      } else {
+        conv =
+          (await db.orm.public.Conversation.where({ id: conv.id }).update({
+            unreadCount: conv.unreadCount + 1,
+            ...(opens24hWindow ? { window24hOpen: true } : {}),
+            lastMessagePreview: incomingText || conv.lastMessagePreview,
+            lastMessageAt: eventTimestamp,
+          })) || conv;
+      }
+
+      const extMsgId =
+        asString(msgObj?.id) ||
+        asString(data.messageId) ||
+        (!msgObj ? asString(data.id) : null);
+      const existingMsg = extMsgId
+        ? await db.orm.public.Message.where({ externalId: extMsgId }).first()
+        : null;
+
+      if (!existingMsg && incomingText) {
+        await db.orm.public.Message.create({
+          conversationId: conv.id,
+          externalId: extMsgId,
+          sender: "contact",
+          content: incomingText,
+          type: "text",
+          sentAt: eventTimestamp,
+          metadataJson: JSON.stringify({
+            sentAt: eventTimestamp.toISOString(),
+            sourceType,
+            storyReply: storyReplyData,
+            storyMention: storyMentionData,
+          }),
+        });
+      }
       const triggerType =
         channel === "whatsapp"
           ? "wa_message"

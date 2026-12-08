@@ -1,0 +1,302 @@
+import { NextRequest, NextResponse } from "next/server";
+import { db } from "@/prisma/db";
+import { safeJsonParse } from "@/lib/db-serializers";
+import { evaluateCampaignAudience } from "@/lib/campaign-service";
+import { isZernioConfigured, sendZernioMessage } from "@/lib/zernio";
+import {
+  BROADCAST_SEND_DELAY_MS,
+  MAX_BROADCAST_RECIPIENTS_PER_RUN,
+  SAFE_WINDOW_MS,
+} from "@/lib/meta-compliance";
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getPublicBaseUrl(): string {
+  const explicit = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (explicit && explicit.startsWith("https://") && !explicit.includes("localhost")) {
+    return explicit.replace(/\/+$/, "");
+  }
+  const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prodHost && !prodHost.includes("localhost")) {
+    return `https://${prodHost.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}`;
+  }
+  const vercelHost = process.env.VERCEL_URL?.trim();
+  if (vercelHost && !vercelHost.includes("localhost")) {
+    return `https://${vercelHost.replace(/^https?:\/\//i, "").replace(/\/+$/, "")}`;
+  }
+  return "https://engaja-social-sigma.vercel.app";
+}
+
+function normalizeUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+  if (/^http:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, "https://");
+  return `https://${trimmed.replace(/^\/+/, "")}`;
+}
+
+export async function GET() {
+  try {
+    const logs = await db.orm.public.WebhookLog.where({
+      eventType: "campaign_broadcast",
+    })
+      .orderBy((l) => l.createdAt.desc())
+      .limit(20)
+      .all();
+
+    const campaigns = logs.map((log) => {
+      const data = safeJsonParse<Record<string, unknown>>(log.payloadJson, {});
+      return {
+        id: log.id,
+        channel: log.channel,
+        createdAt: log.createdAt.toISOString(),
+        name: String(data.name || "Campanha sem nome"),
+        messagePreview: String(data.messagePreview || ""),
+        totalMatched: Number(data.totalMatched ?? 0),
+        eligibleCount: Number(data.eligibleCount ?? 0),
+        sentCount: Number(data.sentCount ?? 0),
+        skippedCount: Number(data.skippedCount ?? 0),
+        failedCount: Number(data.failedCount ?? 0),
+        results: Array.isArray(data.results) ? data.results : [],
+      };
+    });
+
+    return NextResponse.json({ campaigns });
+  } catch (err) {
+    console.error("[GET /api/campaigns/broadcast]", err);
+    return NextResponse.json(
+      { error: "Erro ao listar histórico de campanhas" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    if (!isZernioConfigured()) {
+      return NextResponse.json(
+        {
+          error:
+            "ZERNIO_API_KEY não configurada. Conecte sua conta na Zernio antes de disparar campanhas reais.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const body = (await request.json()) as {
+      name?: string;
+      message?: string;
+      channel?: string;
+      status?: string;
+      tag?: string;
+      search?: string;
+      contactIds?: string[];
+      cooldownHours?: number;
+      buttonLabel?: string;
+      buttonUrl?: string;
+    };
+
+    const campaignName = String(body.name || "Campanha 24h").trim();
+    const messageTemplate = String(body.message || "").trim();
+    if (!messageTemplate) {
+      return NextResponse.json(
+        { error: "A mensagem da campanha é obrigatória." },
+        { status: 400 }
+      );
+    }
+
+    const buttonLabel = body.buttonLabel?.trim() || "";
+    const buttonTargetUrl = body.buttonUrl ? normalizeUrl(body.buttonUrl) : "";
+
+    const evaluation = await evaluateCampaignAudience({
+      channel: body.channel,
+      status: body.status,
+      tag: body.tag,
+      search: body.search,
+      contactIds: body.contactIds,
+      cooldownHours:
+        typeof body.cooldownHours === "number" ? body.cooldownHours : 12,
+    });
+
+    const eligibleAll = evaluation.recipients.filter((r) => r.eligible);
+    if (eligibleAll.length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Nenhum contato elegível dentro da janela segura de 23h da Meta. Nenhuma mensagem foi enviada.",
+          evaluation,
+        },
+        { status: 422 }
+      );
+    }
+
+    const batch = eligibleAll.slice(0, MAX_BROADCAST_RECIPIENTS_PER_RUN);
+    const remainingEligibleCount = Math.max(0, eligibleAll.length - batch.length);
+
+    const sentContactIds: string[] = [];
+    const results: Array<{
+      contactId: string;
+      contactHandle: string;
+      status: "sent" | "skipped_expired" | "error";
+      detail: string;
+    }> = [];
+
+    let sentCount = 0;
+    let skippedCount = evaluation.ineligibleCount;
+    let failedCount = 0;
+
+    for (let i = 0; i < batch.length; i++) {
+      const recipient = batch[i];
+
+      // Live re-verification right before calling Zernio API (strict Meta 23h cutoff)
+      const lastInboundMs = recipient.lastInboundAt
+        ? new Date(recipient.lastInboundAt).getTime()
+        : 0;
+      const elapsedNow = Date.now() - lastInboundMs;
+
+      if (
+        !recipient.externalConversationId ||
+        !recipient.conversationId ||
+        !lastInboundMs ||
+        elapsedNow < 0 ||
+        elapsedNow >= SAFE_WINDOW_MS
+      ) {
+        skippedCount++;
+        results.push({
+          contactId: recipient.contactId,
+          contactHandle: recipient.contactHandle,
+          status: "skipped_expired",
+          detail: "Janela segura de 23h expirou antes do envio",
+        });
+        continue;
+      }
+
+      const personalizedText = messageTemplate
+        .replace(/\{\{\s*contact\.name\s*\}\}/gi, recipient.contactName)
+        .replace(/\{\{\s*contact\.handle\s*\}\}/gi, recipient.contactHandle)
+        .replace(/\{\{\s*contact\.channel\s*\}\}/gi, recipient.channel);
+
+      let buttonsPayload: Array<Record<string, unknown>> | undefined;
+      if (buttonLabel && buttonTargetUrl) {
+        const qs = new URLSearchParams({
+          u: buttonTargetUrl,
+          ch: recipient.channel,
+          c: recipient.contactId,
+          v: recipient.conversationId,
+          t: "campaign_broadcast",
+        });
+        const trackedUrl = `${getPublicBaseUrl()}/api/track/click?${qs.toString()}`;
+        buttonsPayload = [
+          {
+            type: "web_url",
+            title: buttonLabel,
+            url: trackedUrl,
+          },
+        ];
+      }
+
+      try {
+        const zRes = await sendZernioMessage({
+          conversationId: recipient.externalConversationId,
+          message: personalizedText,
+          ...(buttonsPayload ? { buttons: buttonsPayload } : {}),
+        });
+        const zMsgId: string | undefined = zRes?.data?.id || zRes?.id;
+        const now = new Date();
+
+        await db.orm.public.Message.create({
+          conversationId: recipient.conversationId,
+          externalId: zMsgId || null,
+          sender: "bot",
+          content: personalizedText,
+          type: buttonsPayload ? "card" : "text",
+          sentAt: now,
+          metadataJson: JSON.stringify({
+            sentAt: now.toISOString(),
+            campaignName,
+            sourceType: "campaign_broadcast",
+            ...(buttonsPayload
+              ? { buttons: [{ label: buttonLabel, url: buttonTargetUrl }] }
+              : {}),
+          }),
+        });
+
+        await db.orm.public.Conversation.where({
+          id: recipient.conversationId,
+        }).update({
+          lastMessagePreview: personalizedText,
+          lastMessageAt: now,
+        });
+
+        sentCount++;
+        sentContactIds.push(recipient.contactId);
+        results.push({
+          contactId: recipient.contactId,
+          contactHandle: recipient.contactHandle,
+          status: "sent",
+          detail: "Enviado dentro da janela segura de 23h",
+        });
+      } catch (err) {
+        failedCount++;
+        results.push({
+          contactId: recipient.contactId,
+          contactHandle: recipient.contactHandle,
+          status: "error",
+          detail:
+            err instanceof Error ? err.message : "Falha ao enviar via Zernio",
+        });
+      }
+
+      if (i < batch.length - 1) {
+        await sleep(BROADCAST_SEND_DELAY_MS);
+      }
+    }
+
+    const logChannel =
+      body.channel && body.channel !== "all" ? body.channel : "instagram";
+
+    const logEntry = await db.orm.public.WebhookLog.create({
+      channel: logChannel,
+      eventType: "campaign_broadcast",
+      payloadJson: JSON.stringify({
+        name: campaignName,
+        messagePreview: messageTemplate.slice(0, 140),
+        totalMatched: evaluation.totalMatched,
+        eligibleCount: eligibleAll.length,
+        sentCount,
+        skippedCount,
+        failedCount,
+        remainingEligibleCount,
+        sentContactIds,
+        results,
+        executedAt: new Date().toISOString(),
+      }),
+      processed: true,
+    });
+
+    return NextResponse.json({
+      campaignId: logEntry.id,
+      name: campaignName,
+      totalMatched: evaluation.totalMatched,
+      eligibleCount: eligibleAll.length,
+      sentCount,
+      skippedCount,
+      failedCount,
+      remainingEligibleCount,
+      results,
+    });
+  } catch (err) {
+    console.error("[POST /api/campaigns/broadcast]", err);
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Erro ao executar disparo de campanha",
+      },
+      { status: 500 }
+    );
+  }
+}

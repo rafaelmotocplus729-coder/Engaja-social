@@ -47,6 +47,7 @@ const SIDEBAR_STORAGE_KEY = "engaja_sidebar_collapsed";
 const NAV_ITEMS = [
   { href: "/", label: "Visão Geral", icon: LayoutDashboard },
   { href: "/automations", label: "Automações", icon: Workflow },
+  { href: "/campaigns", label: "Campanhas 24h", icon: Send },
   { href: "/analytics", label: "Análises", icon: BarChart3 },
   { href: "/chat", label: "Atendimento", icon: MessageSquareText },
   { href: "/crm", label: "Contatos", icon: Users },
