@@ -553,6 +553,16 @@
                   "kind": "scalar"
                 }
               },
+              "lastMessageAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "lastMessagePreview": {
                 "nullable": true,
                 "type": {
@@ -641,6 +651,9 @@
                 "id": {
                   "column": "id"
                 },
+                "lastMessageAt": {
+                  "column": "lastMessageAt"
+                },
                 "lastMessagePreview": {
                   "column": "lastMessagePreview"
                 },
@@ -712,6 +725,16 @@
                   "kind": "scalar"
                 }
               },
+              "sentAt": {
+                "nullable": true,
+                "type": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "kind": "scalar",
+                  "typeParams": {
+                    "precision": 3
+                  }
+                }
+              },
               "type": {
                 "nullable": false,
                 "type": {
@@ -760,6 +783,9 @@
                 },
                 "sender": {
                   "column": "sender"
+                },
+                "sentAt": {
+                  "column": "sentAt"
                 },
                 "type": {
                   "column": "type"
@@ -1244,6 +1270,14 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "lastMessageAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "lastMessagePreview": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -1368,6 +1402,14 @@
                   "dataType": "pg/text",
                   "nullable": false
                 },
+                "sentAt": {
+                  "codecId": "pg/timestamptz-date@1",
+                  "dataType": "pg/timestamptz",
+                  "nullable": true,
+                  "typeParams": {
+                    "precision": 3
+                  }
+                },
                 "type": {
                   "codecId": "pg/text@1",
                   "dataType": "pg/text",
@@ -1481,7 +1523,7 @@
         "kind": "postgres-schema"
       }
     },
-    "storageHash": "019c0b6744aeb040fc72f4f2f0f2cb609d42053985f55981f5bcd840286359c7"
+    "storageHash": "de952aea8ea61700e5e30e73839390bcbe861f7c005a5523a97eeb76f7f08be2"
   },
   "execution": {
     "executionHash": "13b3016ac1e0958d1af898de6e30191d40eddcc520144af1de93b169af3df8a4",

@@ -120,6 +120,10 @@ export async function POST(request: NextRequest) {
         ? await db.orm.public.Conversation.where({ externalId: extConvId }).first()
         : await db.orm.public.Conversation.where({ contactId: contact.id }).first();
 
+      const eventTimestamp = data?.sentAt || data?.createdAt
+        ? new Date(String(data.sentAt || data.createdAt))
+        : new Date();
+
       if (!conv) {
         conv = await db.orm.public.Conversation.create({
           contactId: contact.id,
@@ -130,12 +134,14 @@ export async function POST(request: NextRequest) {
           automationPaused: false,
           window24hOpen: true,
           lastMessagePreview: incomingText || "[Nova mensagem]",
+          lastMessageAt: eventTimestamp,
         });
       } else {
         conv =
           (await db.orm.public.Conversation.where({ id: conv.id }).update({
             unreadCount: conv.unreadCount + 1,
             lastMessagePreview: incomingText || conv.lastMessagePreview,
+            lastMessageAt: eventTimestamp,
           })) || conv;
       }
 
@@ -151,22 +157,39 @@ export async function POST(request: NextRequest) {
           sender: "contact",
           content: incomingText,
           type: "text",
+          sentAt: eventTimestamp,
           metadataJson: JSON.stringify({
-            sentAt: data?.sentAt || data?.createdAt || new Date().toISOString(),
+            sentAt: eventTimestamp.toISOString(),
             storyReply: data?.storyReply,
           }),
         });
       }
 
-      const isComment = eventType.includes("comment");
-      const isStoryReply = Boolean(data?.storyReply) || eventType.includes("story");
+      const eventLower = eventType.toLowerCase();
+      const isLiveComment =
+        eventLower.includes("live_comment") ||
+        (eventLower.includes("live") && eventLower.includes("comment"));
+      const isComment = !isLiveComment && eventLower.includes("comment");
+      const isStoryMention =
+        eventLower.includes("story_mention") ||
+        eventLower.includes("mention") ||
+        Boolean(data?.storyMention);
+      const isStoryReply =
+        !isStoryMention &&
+        (Boolean(data?.storyReply) ||
+          eventLower.includes("story_reply") ||
+          eventLower.includes("story"));
       const triggerType =
         channel === "whatsapp"
           ? "wa_message"
           : channel === "messenger"
           ? "msg_keyword"
+          : isLiveComment
+          ? "ig_live_comment"
           : isComment
           ? "ig_comment"
+          : isStoryMention
+          ? "ig_story_mention"
           : isStoryReply
           ? "ig_story_reply"
           : "ig_dm";

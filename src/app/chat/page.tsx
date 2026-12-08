@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   Send,
@@ -27,10 +27,49 @@ const CHANNEL_LABELS: Record<ChannelType | "all", string> = {
   messenger: "Messenger",
 };
 
+function ContactAvatar({
+  name,
+  avatarUrl,
+  size = "md",
+}: {
+  name: string;
+  avatarUrl?: string;
+  size?: "sm" | "md";
+}) {
+  const [imgError, setImgError] = useState(false);
+  const dims = size === "sm" ? "h-8 w-8 text-[11px]" : "h-9 w-9 text-xs";
+
+  if (avatarUrl && !imgError) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name}
+        onError={() => setImgError(true)}
+        className={cn(
+          "shrink-0 rounded-full border border-zinc-200 object-cover dark:border-white/[0.1]",
+          dims
+        )}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-full bg-indigo-100 font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300",
+        dims
+      )}
+    >
+      {name.slice(0, 2).toUpperCase()}
+    </div>
+  );
+}
+
 export default function LiveChatPage() {
   const {
     conversations,
     contacts,
+    connectedAccounts,
     isLoading,
     syncing,
     syncZernio,
@@ -46,6 +85,16 @@ export default function LiveChatPage() {
   const [draft, setDraft] = useState("");
   const [newTag, setNewTag] = useState("");
   const [sendFeedback, setSendFeedback] = useState<string | null>(null);
+  const didAutoSync = useRef(false);
+
+  const connectedIgAccount = useMemo(() => {
+    const ig = connectedAccounts.find(
+      (a) => a.channel === "instagram" && a.connected
+    );
+    return ig?.username || "@resumeai.raphael";
+  }, [connectedAccounts]);
+
+  const activeConvRef = useRef<string>("");
 
   const filteredConversations = useMemo(() => {
     return conversations.filter((conv) => {
@@ -64,6 +113,32 @@ export default function LiveChatPage() {
   const activeConv =
     conversations.find((c) => c.id === selectedConvId) || filteredConversations[0];
   const activeContact = contacts.find((c) => c.id === activeConv?.contactId);
+
+  useEffect(() => {
+    activeConvRef.current = activeConv?.id || "";
+  }, [activeConv?.id]);
+
+  useEffect(() => {
+    const runAutoSync = async (silent: boolean) => {
+      await syncZernio({ silent });
+      if (activeConvRef.current) {
+        await loadConversationMessages(activeConvRef.current);
+      }
+    };
+
+    if (!didAutoSync.current) {
+      didAutoSync.current = true;
+      void runAutoSync(true);
+    }
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void runAutoSync(true);
+      }
+    }, 10_000);
+
+    return () => clearInterval(interval);
+  }, [syncZernio, loadConversationMessages]);
 
   useEffect(() => {
     if (activeConv?.id) {
@@ -99,9 +174,15 @@ export default function LiveChatPage() {
       <div className="flex w-80 shrink-0 flex-col border-r border-zinc-200 bg-white dark:border-white/[0.08] dark:bg-[#0c0c0f]">
         <div className="border-b border-zinc-200 p-4 dark:border-white/[0.08]">
           <div className="flex items-center justify-between gap-2">
-            <h1 className="text-base font-semibold text-zinc-900 dark:text-white">
-              Atendimento
-            </h1>
+            <div>
+              <h1 className="text-base font-semibold text-zinc-900 dark:text-white">
+                Atendimento
+              </h1>
+              <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                {connectedIgAccount}
+              </div>
+            </div>
             <button
               type="button"
               onClick={() => void syncZernio()}
@@ -162,30 +243,37 @@ export default function LiveChatPage() {
                   key={conv.id}
                   onClick={() => setSelectedConvId(conv.id)}
                   className={cn(
-                    "flex w-full flex-col gap-1.5 px-4 py-3 text-left transition",
+                    "flex w-full items-start gap-2.5 px-4 py-3 text-left transition",
                     selected
                       ? "bg-indigo-50/70 dark:bg-white/[0.06]"
                       : "hover:bg-zinc-50 dark:hover:bg-white/[0.03]"
                   )}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-zinc-900 dark:text-white">
-                      {contact?.name || "Contato"}
-                    </span>
-                    <span className="text-[11px] text-zinc-500">
-                      {conv.updatedAt}
-                    </span>
-                  </div>
-                  <p className="truncate text-xs text-zinc-600 dark:text-zinc-400">
-                    {conv.lastMessagePreview}
-                  </p>
-                  <div className="mt-0.5 flex items-center justify-between">
-                    <ChannelBadge channel={conv.channel} />
-                    {conv.automationPaused && (
-                      <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
-                        Automação pausada
+                  <ContactAvatar
+                    name={contact?.name || "Contato"}
+                    avatarUrl={contact?.avatarUrl}
+                    size="sm"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-zinc-900 dark:text-white">
+                        {contact?.name || "Contato"}
                       </span>
-                    )}
+                      <span className="shrink-0 text-[11px] text-zinc-500">
+                        {conv.updatedAt}
+                      </span>
+                    </div>
+                    <p className="truncate text-xs text-zinc-600 dark:text-zinc-400">
+                      {conv.lastMessagePreview}
+                    </p>
+                    <div className="flex items-center justify-between">
+                      <ChannelBadge channel={conv.channel} />
+                      {conv.automationPaused && (
+                        <span className="text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                          Automação pausada
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </button>
               );
@@ -211,9 +299,10 @@ export default function LiveChatPage() {
             {/* Thread Header */}
             <div className="flex items-center justify-between border-b border-zinc-200 bg-white px-5 py-3 dark:border-white/[0.08] dark:bg-[#0c0c0f]">
               <div className="flex items-center gap-3">
-                <div className="flex h-9 w-9 items-center justify-center rounded-full bg-indigo-100 text-xs font-semibold text-indigo-700 dark:bg-indigo-500/20 dark:text-indigo-300">
-                  {activeContact.name.slice(0, 2).toUpperCase()}
-                </div>
+                <ContactAvatar
+                  name={activeContact.name}
+                  avatarUrl={activeContact.avatarUrl}
+                />
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-zinc-900 dark:text-white">
@@ -222,7 +311,7 @@ export default function LiveChatPage() {
                     <ChannelBadge channel={activeConv.channel} />
                   </div>
                   <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {activeContact.handle}
+                    {activeContact.handle} · Última msg: {activeConv.updatedAt}
                   </p>
                 </div>
               </div>

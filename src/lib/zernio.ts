@@ -99,6 +99,42 @@ export async function replyZernioComment(commentId: string, text: string) {
   return res.json();
 }
 
+export async function listZernioPosts(accountId?: string, limit = 20) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (accountId) params.set("accountId", accountId);
+
+  try {
+    const res = await fetch(`${ZERNIO_BASE_URL}/posts?${params.toString()}`, {
+      headers: getZernioHeaders(),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return { data: [], status: res.status };
+    }
+    return res.json();
+  } catch {
+    return { data: [] };
+  }
+}
+
+export async function listZernioComments(accountId?: string, limit = 30) {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (accountId) params.set("accountId", accountId);
+
+  try {
+    const res = await fetch(`${ZERNIO_BASE_URL}/comments?${params.toString()}`, {
+      headers: getZernioHeaders(),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      return { data: [], status: res.status };
+    }
+    return res.json();
+  } catch {
+    return { data: [] };
+  }
+}
+
 export type NormalizedChannel = "instagram" | "whatsapp" | "messenger";
 
 export function normalizeZernioChannel(platform?: string): NormalizedChannel {

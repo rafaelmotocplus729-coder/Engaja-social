@@ -43,6 +43,7 @@ model Conversation {
   automationPaused   Boolean   @default(false)
   window24hOpen      Boolean   @default(true)
   lastMessagePreview String?
+  lastMessageAt      DateTime?
   messages           Message[]
   createdAt          DateTime  @default(now()) @onCreate(now())
   updatedAt          temporal.UpdatedAt
@@ -57,6 +58,7 @@ model Message {
   content        String
   type           String       @default("text")
   metadataJson   String       @default("{}")
+  sentAt         DateTime?
   createdAt      DateTime     @default(now()) @onCreate(now())
 }
 

@@ -12,6 +12,7 @@ import {
   Sparkles,
   Link2,
   GitBranch,
+  ExternalLink,
 } from "lucide-react";
 import { FlowNodeData, FlowNodeKind } from "@/types/engaja";
 import { cn } from "@/lib/utils";
@@ -135,10 +136,39 @@ export function EngajaFlowNode({ data, selected }: NodeProps<EngajaNodeType>) {
         </div>
       )}
 
+      {data.publicReply && (
+        <p className="mt-2 line-clamp-1 rounded-md bg-amber-50/80 px-2 py-1 text-[10px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+          Comentário: {data.publicReply}
+        </p>
+      )}
+
       {data.messageText && (
         <p className="mt-2 line-clamp-2 rounded-lg bg-zinc-50 p-2 text-[11px] text-zinc-700 dark:bg-black/30 dark:text-zinc-300">
           {data.messageText}
         </p>
+      )}
+
+      {data.kind === "collect" && data.collectField && (
+        <p className="mt-2 text-[11px] text-emerald-700 dark:text-emerald-300">
+          Campo: <span className="font-semibold uppercase">{data.collectField}</span>
+        </p>
+      )}
+
+      {data.kind === "delay" && typeof data.delayMinutes === "number" && (
+        <p className="mt-2 text-[11px] text-sky-700 dark:text-sky-300">
+          Aguardar <span className="font-semibold">{data.delayMinutes} min</span>
+        </p>
+      )}
+
+      {data.kind === "webhook" && data.webhookUrl && (
+        <div className="mt-2 rounded-lg bg-zinc-100 p-2 text-[10px] text-zinc-700 dark:bg-black/30 dark:text-zinc-300">
+          <span className="mr-1.5 rounded bg-zinc-200 px-1 py-0.5 font-mono text-[9px] font-semibold text-zinc-800 dark:bg-white/10 dark:text-zinc-200">
+            {typeof data.webhookMethod === "string" && data.webhookMethod
+              ? data.webhookMethod
+              : "POST"}
+          </span>
+          <span className="break-all font-mono">{data.webhookUrl}</span>
+        </div>
       )}
 
       {data.aiPrompt && (
@@ -158,9 +188,19 @@ export function EngajaFlowNode({ data, selected }: NodeProps<EngajaNodeType>) {
           {data.buttons.map((b) => (
             <div
               key={b.id}
-              className="rounded border border-zinc-200 bg-zinc-50 px-2 py-1 text-center text-[10px] font-medium text-indigo-600 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-indigo-300"
+              className="flex items-center justify-between gap-1.5 rounded border border-zinc-200 bg-zinc-50 px-2 py-1 text-[10px] font-medium text-indigo-600 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-indigo-300"
             >
-              {b.label}
+              <span className="truncate">{b.label || "Botão"}</span>
+              {b.action === "url" ? (
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-[9px] text-zinc-500 dark:text-zinc-400">
+                  <ExternalLink className="h-2.5 w-2.5" />
+                  Link
+                </span>
+              ) : (
+                <span className="shrink-0 text-[9px] text-zinc-400 dark:text-zinc-500">
+                  Resposta
+                </span>
+              )}
             </div>
           ))}
         </div>

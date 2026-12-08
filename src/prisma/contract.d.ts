@@ -18,7 +18,7 @@ import type {
 } from '@prisma/orm-postgres/contract-types';
 
 export type StorageHash =
-  StorageHashBase<'019c0b6744aeb040fc72f4f2f0f2cb609d42053985f55981f5bcd840286359c7'>;
+  StorageHashBase<'de952aea8ea61700e5e30e73839390bcbe861f7c005a5523a97eeb76f7f08be2'>;
 export type ExecutionHash =
   ExecutionHashBase<'13b3016ac1e0958d1af898de6e30191d40eddcc520144af1de93b169af3df8a4'>;
 export type ProfileHash =
@@ -361,6 +361,7 @@ export namespace Models {
     createdAt: FieldOutputTypes['public']['Conversation']['createdAt'];
     externalId: FieldOutputTypes['public']['Conversation']['externalId'];
     id: FieldOutputTypes['public']['Conversation']['id'];
+    lastMessageAt: FieldOutputTypes['public']['Conversation']['lastMessageAt'];
     lastMessagePreview: FieldOutputTypes['public']['Conversation']['lastMessagePreview'];
     unreadCount: FieldOutputTypes['public']['Conversation']['unreadCount'];
     updatedAt: FieldOutputTypes['public']['Conversation']['updatedAt'];
@@ -377,6 +378,7 @@ export namespace Models {
     id: FieldOutputTypes['public']['Message']['id'];
     metadataJson: FieldOutputTypes['public']['Message']['metadataJson'];
     sender: FieldOutputTypes['public']['Message']['sender'];
+    sentAt: FieldOutputTypes['public']['Message']['sentAt'];
     type: FieldOutputTypes['public']['Message']['type'];
     conversation: public_Conversation;
     readonly [RelationKeys]?: 'conversation';
@@ -784,6 +786,13 @@ type ContractBase = Omit<
                   readonly nullable: false;
                   readonly many: false;
                 };
+                readonly lastMessageAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
+                  readonly many: false;
+                };
                 readonly lastMessagePreview: {
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
@@ -891,6 +900,13 @@ type ContractBase = Omit<
                   readonly dataType: 'pg/text';
                   readonly codecId: 'pg/text@1';
                   readonly nullable: false;
+                  readonly many: false;
+                };
+                readonly sentAt: {
+                  readonly dataType: 'pg/timestamptz';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly nullable: true;
+                  readonly typeParams: { readonly precision: 3 };
                   readonly many: false;
                 };
                 readonly type: {
@@ -1317,6 +1333,14 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly lastMessageAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
               readonly lastMessagePreview: {
                 readonly nullable: true;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -1374,6 +1398,7 @@ type ContractBase = Omit<
                 readonly createdAt: { readonly column: 'createdAt' };
                 readonly externalId: { readonly column: 'externalId' };
                 readonly id: { readonly column: 'id' };
+                readonly lastMessageAt: { readonly column: 'lastMessageAt' };
                 readonly lastMessagePreview: { readonly column: 'lastMessagePreview' };
                 readonly unreadCount: { readonly column: 'unreadCount' };
                 readonly updatedAt: { readonly column: 'updatedAt' };
@@ -1415,6 +1440,14 @@ type ContractBase = Omit<
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
               };
+              readonly sentAt: {
+                readonly nullable: true;
+                readonly type: {
+                  readonly kind: 'scalar';
+                  readonly codecId: 'pg/timestamptz-date@1';
+                  readonly typeParams: { readonly precision: 3 };
+                };
+              };
               readonly type: {
                 readonly nullable: false;
                 readonly type: { readonly kind: 'scalar'; readonly codecId: 'pg/text@1' };
@@ -1445,6 +1478,7 @@ type ContractBase = Omit<
                 readonly id: { readonly column: 'id' };
                 readonly metadataJson: { readonly column: 'metadataJson' };
                 readonly sender: { readonly column: 'sender' };
+                readonly sentAt: { readonly column: 'sentAt' };
                 readonly type: { readonly column: 'type' };
               };
             };

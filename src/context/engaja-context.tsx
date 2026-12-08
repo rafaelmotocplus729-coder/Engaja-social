@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -17,7 +18,15 @@ import {
   Conversation,
   OnboardingMission,
 } from "@/types/engaja";
-import { INITIAL_MISSIONS } from "@/lib/mock-data";
+import { INITIAL_MISSIONS, INSTAGRAM_PRESET_FLOWS } from "@/lib/mock-data";
+
+export interface EngajaContact extends Contact {
+  avatarUrl?: string;
+}
+
+export interface EngajaConversation extends Conversation {
+  lastMessageAt?: string;
+}
 
 export interface ConnectedAccount {
   id: string;
@@ -33,8 +42,8 @@ export interface ConnectedAccount {
 interface EngajaContextValue {
   channels: ChannelConnection[];
   connectedAccounts: ConnectedAccount[];
-  contacts: Contact[];
-  conversations: Conversation[];
+  contacts: EngajaContact[];
+  conversations: EngajaConversation[];
   flows: AutomationFlow[];
   missions: OnboardingMission[];
   isLoading: boolean;
@@ -42,7 +51,7 @@ interface EngajaContextValue {
   syncing: boolean;
   refreshAccounts: () => Promise<void>;
   refreshAll: () => Promise<void>;
-  syncZernio: () => Promise<{
+  syncZernio: (options?: { silent?: boolean }) => Promise<{
     ok: boolean;
     error?: string;
     conversationsSynced?: number;
@@ -52,6 +61,9 @@ interface EngajaContextValue {
   toggleChannelConnection: (channel: ChannelType, accountName?: string) => void;
   toggleFlowActive: (flowId: string) => void;
   saveFlow: (flow: AutomationFlow) => void;
+  deleteFlow: (flowId: string) => Promise<void>;
+  createPresetFlow: (preset: AutomationFlow) => Promise<AutomationFlow>;
+  addMissingInstagramPresets: () => Promise<number>;
   createFlowFromPrompt: (prompt: string) => AutomationFlow;
   createFlowFromTemplate: (
     title: string,
@@ -89,6 +101,36 @@ function formatShortTime(value?: string | Date | null): string {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return String(value);
   return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+function formatConversationTime(value?: string | Date | null): string {
+  if (!value) return "Agora";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+
+  const now = new Date();
+  const diffMs = now.getTime() - d.getTime();
+  const diffMin = Math.floor(diffMs / 60_000);
+
+  if (diffMs >= 0 && diffMin < 1) return "Agora";
+  if (diffMs >= 0 && diffMin < 60) return `há ${diffMin} min`;
+
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+
+  if (sameDay) {
+    return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  return `${d.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+  })} ${d.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  })}`;
 }
 
 function normalizeChannel(platform?: string): ChannelType | "other" {
@@ -172,16 +214,24 @@ function normalizeFlow(raw: Record<string, unknown>): AutomationFlow {
   };
 }
 
-function normalizeContact(raw: Record<string, unknown>): Contact {
+function normalizeContact(raw: Record<string, unknown>): EngajaContact {
   const customFields =
     raw.customFields && typeof raw.customFields === "object"
       ? (raw.customFields as Record<string, string>)
       : safeJsonParse<Record<string, string>>(raw.customFieldsJson, {});
 
+  const avatarUrl =
+    typeof raw.avatarUrl === "string" && raw.avatarUrl.trim()
+      ? raw.avatarUrl
+      : typeof raw.profilePicture === "string" && raw.profilePicture.trim()
+      ? raw.profilePicture
+      : undefined;
+
   return {
     id: String(raw.id),
     name: String(raw.name || "Sem nome"),
     handle: String(raw.handle || ""),
+    avatarUrl,
     phone: raw.phone ? String(raw.phone) : undefined,
     email: raw.email ? String(raw.email) : undefined,
     channel: (raw.channel as ChannelType) || "instagram",
@@ -202,7 +252,7 @@ function normalizeContact(raw: Record<string, unknown>): Contact {
   };
 }
 
-function normalizeConversation(raw: Record<string, unknown>): Conversation {
+function normalizeConversation(raw: Record<string, unknown>): EngajaConversation {
   const rawMessages = Array.isArray(raw.messages)
     ? (raw.messages as Record<string, unknown>[])
     : [];
@@ -237,10 +287,31 @@ function normalizeConversation(raw: Record<string, unknown>): Conversation {
   });
 
   const lastMsg = messages[messages.length - 1];
+  const rawLastMsg = rawMessages[rawMessages.length - 1];
+  const rawLastMeta =
+    rawLastMsg?.metadata && typeof rawLastMsg.metadata === "object"
+      ? (rawLastMsg.metadata as { sentAt?: string })
+      : safeJsonParse<{ sentAt?: string } | undefined>(
+          rawLastMsg?.metadataJson,
+          undefined
+        );
+
+  const lastMessageAt =
+    typeof raw.lastMessageAt === "string" && raw.lastMessageAt
+      ? raw.lastMessageAt
+      : rawLastMeta?.sentAt
+      ? String(rawLastMeta.sentAt)
+      : rawLastMsg?.createdAt
+      ? String(rawLastMsg.createdAt)
+      : typeof raw.updatedAt === "string" && raw.updatedAt
+      ? raw.updatedAt
+      : undefined;
 
   return {
     id: String(raw.id),
-    contactId: String(raw.contactId || (raw.contact as Record<string, unknown>)?.id || ""),
+    contactId: String(
+      raw.contactId || (raw.contact as Record<string, unknown>)?.id || ""
+    ),
     channel: (raw.channel as ChannelType) || "instagram",
     unreadCount: Number(raw.unreadCount || 0),
     automationPaused: Boolean(raw.automationPaused),
@@ -248,8 +319,9 @@ function normalizeConversation(raw: Record<string, unknown>): Conversation {
     lastMessagePreview: String(
       raw.lastMessagePreview || lastMsg?.content || "Sem mensagens"
     ),
-    updatedAt: raw.updatedAt
-      ? formatShortTime(String(raw.updatedAt))
+    lastMessageAt,
+    updatedAt: lastMessageAt
+      ? formatConversationTime(lastMessageAt)
       : lastMsg?.timestamp || "Agora",
     messages,
   };
@@ -259,12 +331,14 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
   const [connectedAccounts, setConnectedAccounts] = useState<ConnectedAccount[]>(
     []
   );
-  const [contacts, setContacts] = useState<Contact[]>([]);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [contacts, setContacts] = useState<EngajaContact[]>([]);
+  const [conversations, setConversations] = useState<EngajaConversation[]>([]);
   const [flows, setFlows] = useState<AutomationFlow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const syncInFlightRef = useRef(false);
+  const lastSyncAtRef = useRef(0);
 
   const fetchAccounts = useCallback(async () => {
     setAccountsLoading(true);
@@ -328,9 +402,15 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
           : Array.isArray(data)
           ? data
           : [];
-        setConversations(
-          list.map((c: Record<string, unknown>) => normalizeConversation(c))
+        const normalizedConvs: EngajaConversation[] = list.map(
+          (c: Record<string, unknown>) => normalizeConversation(c)
         );
+        normalizedConvs.sort((a, b) => {
+          const ta = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
+          const tb = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
+          return tb - ta;
+        });
+        setConversations(normalizedConvs);
       }
 
       if (accountsRes.status === "fulfilled" && accountsRes.value.ok) {
@@ -360,32 +440,64 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
     void loadInitialData();
   }, [loadInitialData]);
 
-  const syncZernio = useCallback(async () => {
-    setSyncing(true);
-    try {
-      const res = await fetch("/api/conversations/sync", { method: "POST" });
-      const data = await res.json();
-      if (!res.ok) {
+  const syncZernio = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (syncInFlightRef.current) {
+        return { ok: true };
+      }
+      syncInFlightRef.current = true;
+      lastSyncAtRef.current = Date.now();
+      if (!options?.silent) {
+        setSyncing(true);
+      }
+      try {
+        const res = await fetch("/api/conversations/sync", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: data.error || "Erro ao sincronizar Zernio",
+          };
+        }
+        await loadInitialData();
+        return {
+          ok: true,
+          conversationsSynced: data.conversationsSynced,
+          messagesSynced: data.messagesSynced,
+        };
+      } catch (err) {
         return {
           ok: false,
-          error: data.error || "Erro ao sincronizar Zernio",
+          error: err instanceof Error ? err.message : "Erro de rede ao sincronizar",
         };
+      } finally {
+        syncInFlightRef.current = false;
+        if (!options?.silent) {
+          setSyncing(false);
+        }
       }
-      await fetchAll();
-      return {
-        ok: true,
-        conversationsSynced: data.conversationsSynced,
-        messagesSynced: data.messagesSynced,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : "Erro de rede ao sincronizar",
-      };
-    } finally {
-      setSyncing(false);
-    }
-  }, [fetchAll]);
+    },
+    [loadInitialData]
+  );
+
+  // Background auto-sync across the app on tab focus & periodic interval
+  useEffect(() => {
+    const triggerBackgroundSync = () => {
+      if (document.visibilityState !== "visible") return;
+      if (Date.now() - lastSyncAtRef.current < 10_000) return;
+      void syncZernio({ silent: true });
+    };
+
+    const interval = setInterval(triggerBackgroundSync, 25_000);
+    window.addEventListener("focus", triggerBackgroundSync);
+    document.addEventListener("visibilitychange", triggerBackgroundSync);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener("focus", triggerBackgroundSync);
+      document.removeEventListener("visibilitychange", triggerBackgroundSync);
+    };
+  }, [syncZernio]);
 
   const loadConversationMessages = useCallback(async (conversationId: string) => {
     if (!conversationId) return;
@@ -530,7 +642,7 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  const persistFlow = async (flow: AutomationFlow, isNew: boolean) => {
+  const persistFlow = async (flow: AutomationFlow, isNew: boolean): Promise<AutomationFlow | null> => {
     try {
       const endpoint = isNew ? "/api/flows" : `/api/flows/${flow.id}`;
       const method = isNew ? "POST" : "PATCH";
@@ -539,16 +651,77 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(flow),
       });
-      if (!res.ok && !isNew) {
-        await fetch("/api/flows", {
+      if (res.ok) {
+        const data = await res.json();
+        const savedRaw = data?.flow;
+        if (savedRaw?.id) {
+          const normalized = normalizeFlow(savedRaw);
+          if (isNew && normalized.id !== flow.id) {
+            setFlows((prev) =>
+              prev.map((f) => (f.id === flow.id ? normalized : f))
+            );
+          }
+          return normalized;
+        }
+      } else if (!isNew) {
+        const retryRes = await fetch("/api/flows", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(flow),
         });
+        if (retryRes.ok) {
+          const data = await retryRes.json();
+          if (data?.flow?.id) {
+            const normalized = normalizeFlow(data.flow);
+            setFlows((prev) =>
+              prev.map((f) => (f.id === flow.id ? normalized : f))
+            );
+            return normalized;
+          }
+        }
       }
     } catch {
       // Optimistic state remains; transient error handled gracefully
     }
+    return null;
+  };
+
+  const deleteFlow = async (flowId: string) => {
+    setFlows((prev) => prev.filter((f) => f.id !== flowId));
+    try {
+      await fetch(`/api/flows/${flowId}`, { method: "DELETE" });
+    } catch {
+      // Ignore transient error
+    }
+  };
+
+  const createPresetFlow = async (preset: AutomationFlow): Promise<AutomationFlow> => {
+    const tempId = `flow-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const clone: AutomationFlow = {
+      ...preset,
+      id: tempId,
+      active: false,
+      executions: 0,
+      linkClicks: 0,
+      leadsCaptured: 0,
+      updatedAt: "Agora",
+    };
+    setFlows((prev) => [clone, ...prev]);
+    const saved = await persistFlow(clone, true);
+    return saved || clone;
+  };
+
+  const addMissingInstagramPresets = async (): Promise<number> => {
+    const existingTriggers = new Set(
+      flows.filter((f) => f.channel === "instagram").map((f) => f.triggerType)
+    );
+    const missing = INSTAGRAM_PRESET_FLOWS.filter(
+      (preset) => !existingTriggers.has(preset.triggerType)
+    );
+    for (const preset of missing) {
+      await createPresetFlow(preset);
+    }
+    return missing.length;
   };
 
   const toggleFlowActive = (flowId: string) => {
@@ -737,29 +910,38 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
     });
     const optimisticId = `msg-${Date.now()}`;
 
+    const nowIso = new Date().toISOString();
     setConversations((prev) =>
-      prev.map((conv) =>
-        conv.id === conversationId
-          ? {
-              ...conv,
-              unreadCount: 0,
-              automationPaused: sender === "agent" ? true : conv.automationPaused,
-              lastMessagePreview: content,
-              updatedAt: time,
-              messages: [
-                ...conv.messages,
-                {
-                  id: optimisticId,
-                  conversationId,
-                  sender,
-                  content,
-                  type: "text",
-                  timestamp: time,
-                },
-              ],
-            }
-          : conv
-      )
+      prev
+        .map((conv) =>
+          conv.id === conversationId
+            ? {
+                ...conv,
+                unreadCount: 0,
+                automationPaused:
+                  sender === "agent" ? true : conv.automationPaused,
+                lastMessagePreview: content,
+                lastMessageAt: nowIso,
+                updatedAt: time,
+                messages: [
+                  ...conv.messages,
+                  {
+                    id: optimisticId,
+                    conversationId,
+                    sender,
+                    content,
+                    type: "text" as const,
+                    timestamp: time,
+                  },
+                ],
+              }
+            : conv
+        )
+        .sort((a, b) => {
+          const ta = a.lastMessageAt ? new Date(a.lastMessageAt).getTime() : 0;
+          const tb = b.lastMessageAt ? new Date(b.lastMessageAt).getTime() : 0;
+          return tb - ta;
+        })
     );
 
     try {
@@ -888,6 +1070,9 @@ export function EngajaProvider({ children }: { children: React.ReactNode }) {
         toggleChannelConnection,
         toggleFlowActive,
         saveFlow,
+        deleteFlow,
+        createPresetFlow,
+        addMissingInstagramPresets,
         createFlowFromPrompt,
         createFlowFromTemplate,
         sendMessage,

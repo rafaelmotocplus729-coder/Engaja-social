@@ -13,6 +13,14 @@ interface FlowEdge {
   target: string;
 }
 
+export interface FlowTraceEntry {
+  nodeId: string;
+  label: string;
+  kind: string;
+  status: "ok" | "skipped" | "error";
+  detail: string;
+}
+
 export interface RunFlowInput {
   channel: string;
   triggerType: string;
@@ -21,6 +29,12 @@ export interface RunFlowInput {
   externalConversationId?: string | null;
   contactId: string;
   commentId?: string;
+}
+
+export interface ExecuteFlowOptions {
+  dryRun?: boolean;
+  executeWebhooksInDryRun?: boolean;
+  incrementMetrics?: boolean;
 }
 
 function safeParseArray<T>(json: string): T[] {
@@ -32,50 +46,153 @@ function safeParseArray<T>(json: string): T[] {
   }
 }
 
-export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
-  matchedFlowId: string | null;
+interface TemplateVars {
+  contactName: string;
+  contactHandle: string;
+  contactChannel: string;
+  message: string;
+}
+
+function interpolateTemplate(template: string, vars: TemplateVars): string {
+  return template
+    .replace(/\{\{\s*contact\.name\s*\}\}/gi, vars.contactName)
+    .replace(/\{\{\s*contact\.handle\s*\}\}/gi, vars.contactHandle)
+    .replace(/\{\{\s*contact\.channel\s*\}\}/gi, vars.contactChannel)
+    .replace(/\{\{\s*message\s*\}\}/gi, vars.message);
+}
+
+async function generateAiAgentReply(
+  aiPrompt: string,
+  incomingText: string,
+  contactName: string
+): Promise<{ reply: string; provider: string }> {
+  const systemPrompt = aiPrompt.trim() || "Você é um assistente prestativo de atendimento.";
+  const userMessage = incomingText.trim() || "Olá!";
+
+  const openAiKey = process.env.OPENAI_API_KEY;
+  if (openAiKey) {
+    try {
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${openAiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: "gpt-4o-mini",
+          messages: [
+            { role: "system", content: `${systemPrompt}\nContato: ${contactName}` },
+            { role: "user", content: userMessage },
+          ],
+          max_tokens: 300,
+          temperature: 0.7,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const content = json.choices?.[0]?.message?.content?.trim();
+        if (content) return { reply: content, provider: "openai" };
+      }
+    } catch (err) {
+      console.error("[FlowEngine] OpenAI error:", err);
+    }
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY;
+  if (geminiKey) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: `Instruções do agente: ${systemPrompt}\nNome do contato: ${contactName}\nMensagem recebida: ${userMessage}\nResponda de forma natural, curta e objetiva em português:`,
+                  },
+                ],
+              },
+            ],
+          }),
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      if (res.ok) {
+        const json = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        };
+        const content = json.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (content) return { reply: content, provider: "gemini" };
+      }
+    } catch (err) {
+      console.error("[FlowEngine] Gemini error:", err);
+    }
+  }
+
+  // Fallback contextual estruturado quando não há chave de LLM configurada
+  const shortPrompt = systemPrompt.length > 90 ? `${systemPrompt.slice(0, 90)}...` : systemPrompt;
+  return {
+    reply: `Olá, ${contactName}! Recebi sua mensagem ("${userMessage.slice(0, 60)}"). Com base no nosso atendimento (${shortPrompt}), já vou te ajudar com os próximos passos!`,
+    provider: "structured-fallback",
+  };
+}
+
+export async function executeFlowGraph(params: {
+  flow: {
+    id: string;
+    name: string;
+    nodesJson: string;
+    edgesJson: string;
+    executions: number;
+    leadsCaptured: number;
+  };
+  channel: string;
+  incomingText: string;
+  conversationId?: string | null;
+  externalConversationId?: string | null;
+  commentId?: string;
+  contact: {
+    id?: string;
+    name: string;
+    handle: string;
+    tags: string[];
+  };
+  options?: ExecuteFlowOptions;
+}): Promise<{
+  matchedFlowId: string;
+  flowName: string;
   actionsExecuted: number;
+  trace: FlowTraceEntry[];
 }> {
-  const conv = await db.orm.public.Conversation.where({ id: input.conversationId }).first();
-  const contact = await db.orm.public.Contact.where({ id: input.contactId }).first();
+  const { flow, channel, incomingText, conversationId, externalConversationId, commentId, contact } = params;
+  const dryRun = params.options?.dryRun ?? false;
+  const executeWebhooksInDryRun = params.options?.executeWebhooksInDryRun ?? true;
+  const incrementMetrics = params.options?.incrementMetrics ?? !dryRun;
 
-  if (!conv || !contact || conv.automationPaused || contact.automationPaused) {
-    return { matchedFlowId: null, actionsExecuted: 0 };
-  }
-
-  const activeFlows = await db.orm.public.AutomationFlow.where({ active: true }).all();
-  const textLower = input.incomingText.toLowerCase().trim();
-
-  const matched = activeFlows.find((flow) => {
-    const channelOk = flow.channel === input.channel || flow.channel === "multichannel";
-    if (!channelOk) return false;
-
-    const triggerOk =
-      flow.triggerType === input.triggerType ||
-      (input.triggerType === "ig_story_reply" && flow.triggerType === "ig_dm") ||
-      (input.triggerType === "ig_dm" && flow.triggerType === "ig_story_reply");
-
-    if (!triggerOk) return false;
-
-    if (!flow.keywords || flow.keywords.length === 0) return true;
-    return flow.keywords.some((kw) => kw.trim() && textLower.includes(kw.toLowerCase().trim()));
-  });
-
-  if (!matched) {
-    return { matchedFlowId: null, actionsExecuted: 0 };
-  }
-
-  const nodes = safeParseArray<FlowNode>(matched.nodesJson);
-  const edges = safeParseArray<FlowEdge>(matched.edgesJson);
+  const nodes = safeParseArray<FlowNode>(flow.nodesJson);
+  const edges = safeParseArray<FlowEdge>(flow.edgesJson);
+  const trace: FlowTraceEntry[] = [];
 
   let actionsExecuted = 0;
   let capturedLead = false;
 
-  // Walk the flow graph BFS starting from trigger node (or first node)
   const triggerNode = nodes.find((n) => n.data?.kind === "trigger") || nodes[0];
   if (!triggerNode) {
-    return { matchedFlowId: matched.id, actionsExecuted: 0 };
+    return { matchedFlowId: flow.id, flowName: flow.name, actionsExecuted: 0, trace };
   }
+
+  const vars: TemplateVars = {
+    contactName: contact.name,
+    contactHandle: contact.handle,
+    contactChannel: channel,
+    message: incomingText,
+  };
 
   const visited = new Set<string>();
   const queue: FlowNode[] = [triggerNode];
@@ -86,79 +203,355 @@ export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
     visited.add(current.id);
 
     const data = current.data;
+    const label = data?.label || current.id;
+    const kind = data?.kind || "unknown";
 
-    if (data.kind === "trigger" && data.publicReply && input.commentId && isZernioConfigured()) {
-      try {
-        await replyZernioComment(input.commentId, data.publicReply);
-        actionsExecuted++;
-      } catch (err) {
-        console.error("[FlowEngine] Failed public comment reply:", err);
-      }
-    }
-
-    if (
-      (data.kind === "message" || data.kind === "buttons" || data.kind === "collect") &&
-      data.messageText
-    ) {
-      let sentViaZernio = false;
-      if (input.externalConversationId && isZernioConfigured()) {
-        try {
-          const zernioButtons =
-            data.kind === "buttons" && Array.isArray(data.buttons)
-              ? data.buttons.map((b) =>
-                  b.action === "url"
-                    ? { type: "web_url", title: b.label, url: b.value }
-                    : { type: "postback", title: b.label, payload: b.value }
-                )
-              : undefined;
-
-          await sendZernioMessage({
-            conversationId: input.externalConversationId,
-            message: data.messageText,
-            ...(zernioButtons && zernioButtons.length > 0 ? { buttons: zernioButtons } : {}),
+    if (kind === "trigger") {
+      if (data.publicReply && commentId) {
+        const replyText = interpolateTemplate(data.publicReply, vars);
+        if (dryRun) {
+          actionsExecuted++;
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: "ok",
+            detail: `[Dry-run] Responderia comentário público: "${replyText}"`,
           });
-          sentViaZernio = true;
-        } catch (err) {
-          console.error("[FlowEngine] Zernio send failed:", err);
+        } else if (isZernioConfigured()) {
+          try {
+            await replyZernioComment(commentId, replyText);
+            actionsExecuted++;
+            trace.push({
+              nodeId: current.id,
+              label,
+              kind,
+              status: "ok",
+              detail: `Comentário público respondido: "${replyText}"`,
+            });
+          } catch (err) {
+            console.error("[FlowEngine] Failed public comment reply:", err);
+            trace.push({
+              nodeId: current.id,
+              label,
+              kind,
+              status: "error",
+              detail: err instanceof Error ? err.message : "Erro ao responder comentário",
+            });
+          }
+        } else {
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: "skipped",
+            detail: "Zernio não configurado para resposta pública",
+          });
+        }
+      } else {
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: "ok",
+          detail: `Gatilho acionado (${channel})`,
+        });
+      }
+    } else if (kind === "message" || kind === "buttons" || kind === "collect") {
+      if (!data.messageText) {
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: "skipped",
+          detail: "Nó sem texto de mensagem configurado",
+        });
+      } else {
+        const messageText = interpolateTemplate(data.messageText, vars);
+        const resolvedButtons =
+          kind === "buttons" && Array.isArray(data.buttons)
+            ? data.buttons.map((b) => ({
+                ...b,
+                value: b.action === "url" ? interpolateTemplate(b.value || "", vars) : b.value,
+              }))
+            : [];
+
+        if (dryRun) {
+          actionsExecuted++;
+          if (kind === "collect") capturedLead = true;
+          const btnSummary =
+            resolvedButtons.length > 0
+              ? ` | Botões: ${resolvedButtons.map((b) => `${b.label} (${b.action === "url" ? b.value : "reply"})`).join(", ")}`
+              : "";
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: "ok",
+            detail: `[Dry-run] Enviaria: "${messageText}"${btnSummary}`,
+          });
+        } else {
+          let sentViaZernio = false;
+          if (externalConversationId && isZernioConfigured()) {
+            try {
+              const zernioButtons =
+                resolvedButtons.length > 0
+                  ? resolvedButtons.map((b) =>
+                      b.action === "url"
+                        ? { type: "web_url", title: b.label, url: b.value }
+                        : { type: "postback", title: b.label, payload: b.value }
+                    )
+                  : undefined;
+
+              await sendZernioMessage({
+                conversationId: externalConversationId,
+                message: messageText,
+                ...(zernioButtons && zernioButtons.length > 0 ? { buttons: zernioButtons } : {}),
+              });
+              sentViaZernio = true;
+            } catch (err) {
+              console.error("[FlowEngine] Zernio send failed:", err);
+            }
+          }
+
+          if (conversationId) {
+            const now = new Date();
+            await db.orm.public.Message.create({
+              conversationId,
+              sender: "bot",
+              content: messageText,
+              type: kind === "buttons" ? "card" : "text",
+              sentAt: now,
+              metadataJson: JSON.stringify({
+                flowId: flow.id,
+                sentViaZernio,
+                buttons: resolvedButtons.map((b) => ({
+                  label: b.label,
+                  url: b.action === "url" ? b.value : undefined,
+                })),
+              }),
+            });
+
+            await db.orm.public.Conversation.where({ id: conversationId }).update({
+              lastMessagePreview: messageText,
+              lastMessageAt: now,
+            });
+          }
+
+          actionsExecuted++;
+          if (kind === "collect") capturedLead = true;
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: "ok",
+            detail: sentViaZernio
+              ? `Enviado via Zernio e salvo: "${messageText}"`
+              : `Salvo na conversa local: "${messageText}"`,
+          });
         }
       }
+    } else if (kind === "ai_agent") {
+      const prompt = interpolateTemplate(data.aiPrompt || "", vars);
+      const { reply, provider } = await generateAiAgentReply(prompt, incomingText, contact.name);
 
-      await db.orm.public.Message.create({
-        conversationId: input.conversationId,
-        sender: "bot",
-        content: data.messageText,
-        type: data.kind === "buttons" ? "card" : "text",
-        metadataJson: JSON.stringify({
-          flowId: matched.id,
-          sentViaZernio,
-          buttons: data.buttons?.map((b) => ({ label: b.label, url: b.action === "url" ? b.value : undefined })),
-        }),
-      });
-
-      await db.orm.public.Conversation.where({ id: input.conversationId }).update({
-        lastMessagePreview: data.messageText,
-      });
-
-      actionsExecuted++;
-      if (data.kind === "collect") {
-        capturedLead = true;
-      }
-    }
-
-    if (data.kind === "tag" && data.tagName) {
-      const cleanTag = data.tagName.trim().toLowerCase();
-      if (cleanTag && !contact.tags.includes(cleanTag)) {
-        const nextTags = [...contact.tags, cleanTag];
-        await db.orm.public.Contact.where({ id: contact.id }).update({
-          tags: nextTags,
-        });
-        contact.tags = nextTags;
+      if (dryRun) {
         actionsExecuted++;
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: "ok",
+          detail: `[Dry-run | ${provider}] Resposta IA: "${reply}"`,
+        });
+      } else {
+        let sentViaZernio = false;
+        if (externalConversationId && isZernioConfigured()) {
+          try {
+            await sendZernioMessage({
+              conversationId: externalConversationId,
+              message: reply,
+            });
+            sentViaZernio = true;
+          } catch (err) {
+            console.error("[FlowEngine] Zernio AI reply send failed:", err);
+          }
+        }
+
+        if (conversationId) {
+          const now = new Date();
+          await db.orm.public.Message.create({
+            conversationId,
+            sender: "bot",
+            content: reply,
+            type: "text",
+            sentAt: now,
+            metadataJson: JSON.stringify({
+              flowId: flow.id,
+              aiProvider: provider,
+              sentViaZernio,
+            }),
+          });
+
+          await db.orm.public.Conversation.where({ id: conversationId }).update({
+            lastMessagePreview: reply,
+            lastMessageAt: now,
+          });
+        }
+
+        actionsExecuted++;
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: "ok",
+          detail: `Resposta IA (${provider}): "${reply}"`,
+        });
       }
+    } else if (kind === "webhook") {
+      const rawUrl = typeof data.webhookUrl === "string" ? data.webhookUrl.trim() : "";
+      if (!rawUrl) {
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: "skipped",
+          detail: "URL do webhook não configurada",
+        });
+      } else if (dryRun && !executeWebhooksInDryRun) {
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: "skipped",
+          detail: `[Dry-run] Chamaria webhook ${rawUrl}`,
+        });
+      } else {
+        const targetUrl = interpolateTemplate(rawUrl, vars);
+        const method = String(data.webhookMethod || "POST").toUpperCase();
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+
+        if (typeof data.webhookHeaders === "string" && data.webhookHeaders.trim()) {
+          try {
+            const parsedHeaders = JSON.parse(data.webhookHeaders) as Record<string, unknown>;
+            for (const [k, v] of Object.entries(parsedHeaders)) {
+              if (typeof v === "string") {
+                headers[k] = interpolateTemplate(v, vars);
+              }
+            }
+          } catch {
+            // ignore invalid custom headers JSON
+          }
+        } else if (data.webhookHeaders && typeof data.webhookHeaders === "object") {
+          for (const [k, v] of Object.entries(data.webhookHeaders as Record<string, unknown>)) {
+            if (typeof v === "string") {
+              headers[k] = interpolateTemplate(v, vars);
+            }
+          }
+        }
+
+        let bodyStr: string | undefined;
+        if (method !== "GET" && method !== "HEAD") {
+          if (typeof data.webhookPayload === "string" && data.webhookPayload.trim()) {
+            bodyStr = interpolateTemplate(data.webhookPayload, vars);
+          } else {
+            bodyStr = JSON.stringify({
+              event: "engaja_flow_webhook",
+              flowId: flow.id,
+              flowName: flow.name,
+              contact: {
+                id: contact.id ?? null,
+                name: contact.name,
+                handle: contact.handle,
+                channel,
+              },
+              message: incomingText,
+              timestamp: new Date().toISOString(),
+            });
+          }
+        }
+
+        try {
+          const res = await fetch(targetUrl, {
+            method,
+            headers,
+            ...(bodyStr !== undefined ? { body: bodyStr } : {}),
+            signal: AbortSignal.timeout(10000),
+          });
+          actionsExecuted++;
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: res.ok ? "ok" : "error",
+            detail: `${method} ${targetUrl} -> HTTP ${res.status}`,
+          });
+        } catch (err) {
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: "error",
+            detail: `${method} ${targetUrl} falhou: ${err instanceof Error ? err.message : "Erro de rede"}`,
+          });
+        }
+      }
+    } else if (kind === "tag") {
+      if (data.tagName) {
+        const cleanTag = data.tagName.trim().toLowerCase();
+        if (cleanTag) {
+          if (!dryRun && contact.id && !contact.tags.includes(cleanTag)) {
+            const nextTags = [...contact.tags, cleanTag];
+            await db.orm.public.Contact.where({ id: contact.id }).update({
+              tags: nextTags,
+            });
+            contact.tags = nextTags;
+          }
+          actionsExecuted++;
+          trace.push({
+            nodeId: current.id,
+            label,
+            kind,
+            status: "ok",
+            detail: dryRun
+              ? `[Dry-run] Aplicaria tag "${cleanTag}"`
+              : `Tag "${cleanTag}" aplicada ao contato`,
+          });
+        }
+      } else {
+        trace.push({
+          nodeId: current.id,
+          label,
+          kind,
+          status: "skipped",
+          detail: "Nenhuma tag configurada",
+        });
+      }
+    } else if (kind === "delay") {
+      const mins = data.delayMinutes ?? 1;
+      trace.push({
+        nodeId: current.id,
+        label,
+        kind,
+        status: dryRun ? "ok" : "skipped",
+        detail: dryRun
+          ? `[Dry-run] Aguardaria ${mins} min`
+          : `Pausa de ${mins} min (execução assíncrona encerrada neste ponto)`,
+      });
+    } else {
+      trace.push({
+        nodeId: current.id,
+        label,
+        kind,
+        status: "ok",
+        detail: `Nó ${kind} processado`,
+      });
     }
 
-    // Enqueue connected next nodes (stop at delay to avoid blocking webhook)
-    if (data.kind !== "delay") {
+    // Enqueue connected next nodes (in live mode, stop at delay to avoid blocking webhook)
+    if (kind !== "delay" || dryRun) {
       const nextEdges = edges.filter((e) => e.source === current.id);
       for (const edge of nextEdges) {
         const nextNode = nodes.find((n) => n.id === edge.target);
@@ -169,10 +562,77 @@ export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
     }
   }
 
-  await db.orm.public.AutomationFlow.where({ id: matched.id }).update({
-    executions: matched.executions + 1,
-    leadsCaptured: matched.leadsCaptured + (capturedLead ? 1 : 0),
+  if (incrementMetrics) {
+    await db.orm.public.AutomationFlow.where({ id: flow.id }).update({
+      executions: flow.executions + 1,
+      leadsCaptured: flow.leadsCaptured + (capturedLead ? 1 : 0),
+    });
+  }
+
+  return {
+    matchedFlowId: flow.id,
+    flowName: flow.name,
+    actionsExecuted,
+    trace,
+  };
+}
+
+export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
+  matchedFlowId: string | null;
+  actionsExecuted: number;
+  trace: FlowTraceEntry[];
+}> {
+  const conv = await db.orm.public.Conversation.where({ id: input.conversationId }).first();
+  const contact = await db.orm.public.Contact.where({ id: input.contactId }).first();
+
+  if (!conv || !contact || conv.automationPaused || contact.automationPaused) {
+    return { matchedFlowId: null, actionsExecuted: 0, trace: [] };
+  }
+
+  const activeFlows = await db.orm.public.AutomationFlow.where({ active: true }).all();
+  const textLower = input.incomingText.toLowerCase().trim();
+
+  const matchesChannelAndKeywords = (flow: (typeof activeFlows)[number]) => {
+    const channelOk = flow.channel === input.channel || flow.channel === "multichannel";
+    if (!channelOk) return false;
+    if (!flow.keywords || flow.keywords.length === 0) return true;
+    return flow.keywords.some((kw) => kw.trim() && textLower.includes(kw.toLowerCase().trim()));
+  };
+
+  const matched =
+    activeFlows.find(
+      (flow) => flow.triggerType === input.triggerType && matchesChannelAndKeywords(flow)
+    ) ||
+    activeFlows.find((flow) => {
+      const fallbackTriggerOk =
+        (input.triggerType === "ig_story_reply" && flow.triggerType === "ig_dm") ||
+        (input.triggerType === "ig_dm" && flow.triggerType === "ig_story_reply");
+      return fallbackTriggerOk && matchesChannelAndKeywords(flow);
+    });
+
+  if (!matched) {
+    return { matchedFlowId: null, actionsExecuted: 0, trace: [] };
+  }
+
+  const result = await executeFlowGraph({
+    flow: matched,
+    channel: input.channel,
+    incomingText: input.incomingText,
+    conversationId: input.conversationId,
+    externalConversationId: input.externalConversationId,
+    commentId: input.commentId,
+    contact: {
+      id: contact.id,
+      name: contact.name,
+      handle: contact.handle,
+      tags: [...contact.tags],
+    },
+    options: { dryRun: false, incrementMetrics: true },
   });
 
-  return { matchedFlowId: matched.id, actionsExecuted };
+  return {
+    matchedFlowId: result.matchedFlowId,
+    actionsExecuted: result.actionsExecuted,
+    trace: result.trace,
+  };
 }

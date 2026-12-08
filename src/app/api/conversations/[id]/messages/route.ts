@@ -25,10 +25,16 @@ export async function GET(
       }
     }
 
-    const messages = await db.orm.public.Message
+    const rawMessages = await db.orm.public.Message
       .where({ conversationId: id })
       .orderBy((m) => m.createdAt.asc())
       .all();
+
+    const messages = [...rawMessages].sort((a, b) => {
+      const tA = new Date(a.sentAt ?? a.createdAt).getTime();
+      const tB = new Date(b.sentAt ?? b.createdAt).getTime();
+      return tA - tB;
+    });
 
     return NextResponse.json({ messages });
   } catch (err) {
@@ -87,14 +93,16 @@ export async function POST(
       }
     }
 
+    const now = new Date();
     const savedMessage = await db.orm.public.Message.create({
       conversationId: id,
       externalId: zernioMessageId || null,
       sender,
       content,
       type,
+      sentAt: now,
       metadataJson: JSON.stringify({
-        sentAt: new Date().toISOString(),
+        sentAt: now.toISOString(),
         zernioSent,
         ...(zernioError ? { zernioError } : {}),
       }),
@@ -103,6 +111,7 @@ export async function POST(
     await db.orm.public.Conversation.where({ id }).update({
       unreadCount: 0,
       lastMessagePreview: content,
+      lastMessageAt: now,
       ...(sender === "agent" ? { automationPaused: true } : {}),
     });
 

@@ -196,10 +196,10 @@ export const INITIAL_CONVERSATIONS: Conversation[] = [
   },
 ];
 
-export const INITIAL_FLOWS: AutomationFlow[] = [
+export const INSTAGRAM_PRESET_FLOWS: AutomationFlow[] = [
   {
     id: "flow-reel-dm",
-    name: "Link Direto via DM (Comentário em Reel)",
+    name: "IG: Comentário em Post/Reel (ig_comment)",
     description: "Responde comentário com palavra-chave e envia link + coleta WhatsApp no Direct.",
     channel: "instagram",
     triggerType: "ig_comment",
@@ -219,7 +219,7 @@ export const INITIAL_FLOWS: AutomationFlow[] = [
           kind: "trigger",
           channel: "instagram",
           triggerType: "ig_comment",
-          keywords: ["EU QUERO", "LINK"],
+          keywords: ["EU QUERO", "LINK", "PRECO"],
           publicReply: "Te enviei tudo no Direct! Confere lá 🚀",
         },
       },
@@ -231,7 +231,7 @@ export const INITIAL_FLOWS: AutomationFlow[] = [
           label: "Mensagem DM + Botões",
           kind: "buttons",
           channel: "instagram",
-          messageText: "Oi {{nome}}! Aqui está o acesso que você pediu no Reel. Escolha uma opção:",
+          messageText: "Oi {{contact.name}}! Aqui está o acesso que você pediu no Reel. Escolha uma opção:",
           buttons: [
             { id: "b1", label: "Acessar Oferta", action: "url", value: "https://engajasocial.com/oferta" },
             { id: "b2", label: "Falar no WhatsApp", action: "reply", value: "QUERO_WPP" },
@@ -266,6 +266,229 @@ export const INITIAL_FLOWS: AutomationFlow[] = [
       { id: "e3-4", source: "n3", target: "n4", animated: true },
     ],
   },
+  {
+    id: "flow-ig-story-reply",
+    name: "IG: Resposta de Story (ig_story_reply)",
+    description: "Dispara quando alguém responde a um Story com uma palavra-chave configurada.",
+    channel: "instagram",
+    triggerType: "ig_story_reply",
+    keywords: ["QUERO", "STORY", "INFO", "LINK"],
+    active: false,
+    executions: 0,
+    linkClicks: 0,
+    leadsCaptured: 0,
+    updatedAt: "Pré-configurado",
+    nodes: [
+      {
+        id: "sr1",
+        type: "engajaNode",
+        position: { x: 80, y: 120 },
+        data: {
+          label: "Gatilho: Resposta de Story",
+          kind: "trigger",
+          channel: "instagram",
+          triggerType: "ig_story_reply",
+          keywords: ["QUERO", "STORY", "INFO", "LINK"],
+        },
+      },
+      {
+        id: "sr2",
+        type: "engajaNode",
+        position: { x: 430, y: 120 },
+        data: {
+          label: "Enviar Resposta no Direct",
+          kind: "buttons",
+          channel: "instagram",
+          messageText: "Oi {{contact.name}}! Vi sua resposta no meu Story 💜 Aqui está o link que você pediu:",
+          buttons: [
+            { id: "sr-b1", label: "Ver Detalhes", action: "url", value: "https://engajasocial.com" },
+          ],
+        },
+      },
+      {
+        id: "sr3",
+        type: "engajaNode",
+        position: { x: 770, y: 120 },
+        data: {
+          label: "Aplicar Tag: story-reply",
+          kind: "tag",
+          tagName: "story-reply",
+        },
+      },
+    ],
+    edges: [
+      { id: "sre1-2", source: "sr1", target: "sr2", animated: true },
+      { id: "sre2-3", source: "sr2", target: "sr3", animated: true },
+    ],
+  },
+  {
+    id: "flow-story-mention",
+    name: "IG: Menção em Story (ig_story_mention)",
+    description: "Envia agradecimento e cupom automático sempre que alguém marca o @ no Story.",
+    channel: "instagram",
+    triggerType: "ig_story_mention",
+    keywords: [],
+    active: false,
+    executions: 64,
+    linkClicks: 41,
+    leadsCaptured: 29,
+    updatedAt: "Há 3 dias",
+    nodes: [
+      {
+        id: "s1",
+        type: "engajaNode",
+        position: { x: 100, y: 120 },
+        data: {
+          label: "Gatilho: Menção em Story",
+          kind: "trigger",
+          channel: "instagram",
+          triggerType: "ig_story_mention",
+          keywords: [],
+        },
+      },
+      {
+        id: "s2",
+        type: "engajaNode",
+        position: { x: 440, y: 120 },
+        data: {
+          label: "Enviar Cupom DM",
+          kind: "message",
+          channel: "instagram",
+          messageText: "Obrigado pelo carinho no Story, {{contact.name}}! Use o cupom ENGAJA10 no site 💜",
+        },
+      },
+      {
+        id: "s3",
+        type: "engajaNode",
+        position: { x: 780, y: 120 },
+        data: {
+          label: "Aplicar Tag: story-mention",
+          kind: "tag",
+          tagName: "story-mention",
+        },
+      },
+    ],
+    edges: [
+      { id: "se1-2", source: "s1", target: "s2", animated: true },
+      { id: "se2-3", source: "s2", target: "s3", animated: true },
+    ],
+  },
+  {
+    id: "flow-ig-live-comment",
+    name: "IG: Comentário em Live (ig_live_comment)",
+    description: "Envia material ou oferta no Direct durante uma Live quando comentarem a palavra-chave.",
+    channel: "instagram",
+    triggerType: "ig_live_comment",
+    keywords: ["LIVE", "MATERIAL", "VIP", "EU QUERO"],
+    active: false,
+    executions: 0,
+    linkClicks: 0,
+    leadsCaptured: 0,
+    updatedAt: "Pré-configurado",
+    nodes: [
+      {
+        id: "lc1",
+        type: "engajaNode",
+        position: { x: 80, y: 120 },
+        data: {
+          label: "Gatilho: Comentário em Live",
+          kind: "trigger",
+          channel: "instagram",
+          triggerType: "ig_live_comment",
+          keywords: ["LIVE", "MATERIAL", "VIP", "EU QUERO"],
+        },
+      },
+      {
+        id: "lc2",
+        type: "engajaNode",
+        position: { x: 430, y: 120 },
+        data: {
+          label: "Enviar Link da Live no Direct",
+          kind: "buttons",
+          channel: "instagram",
+          messageText: "Oi {{contact.name}}! Obrigado por acompanhar nossa Live 🔥 Aqui está o acesso exclusivo:",
+          buttons: [
+            { id: "lc-b1", label: "Acessar Material", action: "url", value: "https://engajasocial.com/live" },
+          ],
+        },
+      },
+      {
+        id: "lc3",
+        type: "engajaNode",
+        position: { x: 770, y: 120 },
+        data: {
+          label: "Aplicar Tag: participou-live",
+          kind: "tag",
+          tagName: "participou-live",
+        },
+      },
+    ],
+    edges: [
+      { id: "lce1-2", source: "lc1", target: "lc2", animated: true },
+      { id: "lce2-3", source: "lc2", target: "lc3", animated: true },
+    ],
+  },
+  {
+    id: "flow-ig-dm",
+    name: "IG: DM Recebida (ig_dm)",
+    description: "Responde automaticamente mensagens diretas recebidas no Instagram com palavras-chave.",
+    channel: "instagram",
+    triggerType: "ig_dm",
+    keywords: ["OI", "OLA", "AJUDA", "ORCAMENTO", "PRECO"],
+    active: false,
+    executions: 0,
+    linkClicks: 0,
+    leadsCaptured: 0,
+    updatedAt: "Pré-configurado",
+    nodes: [
+      {
+        id: "dm1",
+        type: "engajaNode",
+        position: { x: 80, y: 120 },
+        data: {
+          label: "Gatilho: DM Recebida",
+          kind: "trigger",
+          channel: "instagram",
+          triggerType: "ig_dm",
+          keywords: ["OI", "OLA", "AJUDA", "ORCAMENTO", "PRECO"],
+        },
+      },
+      {
+        id: "dm2",
+        type: "engajaNode",
+        position: { x: 430, y: 120 },
+        data: {
+          label: "Boas-vindas + Opções",
+          kind: "buttons",
+          channel: "instagram",
+          messageText: "Olá {{contact.name}}! Seja bem-vindo(a) 👋 Como posso te ajudar hoje?",
+          buttons: [
+            { id: "dm-b1", label: "Ver Planos e Preços", action: "url", value: "https://engajasocial.com/planos" },
+            { id: "dm-b2", label: "Falar com Especialista", action: "reply", value: "ATENDENTE" },
+          ],
+        },
+      },
+      {
+        id: "dm3",
+        type: "engajaNode",
+        position: { x: 770, y: 120 },
+        data: {
+          label: "Capturar WhatsApp",
+          kind: "collect",
+          collectField: "whatsapp",
+          messageText: "Se preferir, deixe seu WhatsApp com DDD para agilizarmos seu atendimento:",
+        },
+      },
+    ],
+    edges: [
+      { id: "dme1-2", source: "dm1", target: "dm2", animated: true },
+      { id: "dme2-3", source: "dm2", target: "dm3", animated: true },
+    ],
+  },
+];
+
+export const INITIAL_FLOWS: AutomationFlow[] = [
+  ...INSTAGRAM_PRESET_FLOWS,
   {
     id: "flow-wa-qualify",
     name: "Qualificação WhatsApp + IA",
@@ -303,43 +526,6 @@ export const INITIAL_FLOWS: AutomationFlow[] = [
       },
     ],
     edges: [{ id: "we1-2", source: "w1", target: "w2", animated: true }],
-  },
-  {
-    id: "flow-story-mention",
-    name: "Agradecimento Menção em Story",
-    description: "Envia cupom automático sempre que alguém marca o @ no Story.",
-    channel: "instagram",
-    triggerType: "ig_story_mention",
-    keywords: [],
-    active: false,
-    executions: 64,
-    linkClicks: 41,
-    leadsCaptured: 29,
-    updatedAt: "Há 3 dias",
-    nodes: [
-      {
-        id: "s1",
-        type: "engajaNode",
-        position: { x: 100, y: 120 },
-        data: {
-          label: "Gatilho: Menção em Story",
-          kind: "trigger",
-          channel: "instagram",
-          triggerType: "ig_story_mention",
-        },
-      },
-      {
-        id: "s2",
-        type: "engajaNode",
-        position: { x: 440, y: 120 },
-        data: {
-          label: "Enviar Cupom DM",
-          kind: "message",
-          messageText: "Obrigado pelo carinho no Story! Use o cupom ENGAJA10 no site 💜",
-        },
-      },
-    ],
-    edges: [{ id: "se1-2", source: "s1", target: "s2", animated: true }],
   },
 ];
 

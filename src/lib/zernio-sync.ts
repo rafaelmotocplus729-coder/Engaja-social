@@ -50,6 +50,16 @@ function normalizePlatform(platform?: string): "instagram" | "whatsapp" | "messe
   return "instagram";
 }
 
+function formatLastMessagePreview(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase() === "[attachment]") {
+    return "Você enviou um anexo";
+  }
+  return trimmed;
+}
+
 export async function syncZernioMessagesForConversation(
   localConversationId: string,
   externalConversationId: string
@@ -67,13 +77,24 @@ export async function syncZernioMessagesForConversation(
 
   for (const m of rawMessages) {
     if (!m.id) continue;
+    const sentAt = m.sentAt
+      ? new Date(m.sentAt)
+      : m.createdAt
+      ? new Date(m.createdAt)
+      : new Date();
+
     const existing = await db.orm.public.Message.where({ externalId: m.id }).first();
-    if (existing) continue;
+    if (existing) {
+      if (!existing.sentAt) {
+        await db.orm.public.Message.where({ id: existing.id }).update({ sentAt });
+      }
+      continue;
+    }
 
     const hasAttachments = Array.isArray(m.attachments) && m.attachments.length > 0;
     const content =
       m.message?.trim() ||
-      (m.storyReply ? "[Resposta ao Story]" : hasAttachments ? "[Anexo]" : "[Mensagem]");
+      (m.storyReply ? "[Resposta ao Story]" : hasAttachments ? "Você enviou um anexo" : "[Mensagem]");
 
     await db.orm.public.Message.create({
       conversationId: localConversationId,
@@ -81,6 +102,7 @@ export async function syncZernioMessagesForConversation(
       sender: m.direction === "outgoing" ? "agent" : "contact",
       content,
       type: hasAttachments ? "image" : "text",
+      sentAt,
       metadataJson: JSON.stringify({
         sentAt: m.sentAt || m.createdAt,
         storyReply: m.storyReply,
@@ -138,13 +160,19 @@ export async function syncZernioConversationsToNeon(limit = 30): Promise<{
 
   // 2. Sync conversations & contacts
   const convRes = await listZernioConversations(undefined, limit);
-  const rawConvs: ZernioConversation[] = Array.isArray(convRes?.data)
-    ? convRes.data
-    : Array.isArray(convRes?.conversations)
-    ? convRes.conversations
-    : [];
+  const rawConvs: ZernioConversation[] = (
+    Array.isArray(convRes?.data)
+      ? convRes.data
+      : Array.isArray(convRes?.conversations)
+      ? convRes.conversations
+      : []
+  ).sort((a: ZernioConversation, b: ZernioConversation) => {
+    const tA = a.updatedTime ? new Date(a.updatedTime).getTime() : 0;
+    const tB = b.updatedTime ? new Date(b.updatedTime).getTime() : 0;
+    return tB - tA;
+  });
 
-  const syncedConvs: { localId: string; externalId: string }[] = [];
+  const syncedConvs: { localId: string; externalId: string; updatedTimeMs: number }[] = [];
 
   for (const zConv of rawConvs) {
     if (!zConv.id) continue;
@@ -188,12 +216,16 @@ export async function syncZernioConversationsToNeon(limit = 30): Promise<{
       });
     }
 
+    const lastMessageAt = zConv.updatedTime ? new Date(zConv.updatedTime) : new Date();
+    const preview = formatLastMessagePreview(zConv.lastMessage);
+
     let localConv = await db.orm.public.Conversation.where({ externalId: zConv.id }).first();
     if (localConv) {
       localConv =
         (await db.orm.public.Conversation.where({ id: localConv.id }).update({
           accountId: zConv.accountId || localConv.accountId,
-          lastMessagePreview: zConv.lastMessage || localConv.lastMessagePreview,
+          lastMessagePreview: preview || localConv.lastMessagePreview,
+          lastMessageAt,
         })) || localConv;
     } else {
       localConv = await db.orm.public.Conversation.create({
@@ -204,16 +236,25 @@ export async function syncZernioConversationsToNeon(limit = 30): Promise<{
         unreadCount: 0,
         automationPaused: false,
         window24hOpen: true,
-        lastMessagePreview: zConv.lastMessage || "Sem mensagens",
+        lastMessagePreview: preview || "Sem mensagens",
+        lastMessageAt,
       });
     }
 
-    syncedConvs.push({ localId: localConv.id, externalId: zConv.id });
+    syncedConvs.push({
+      localId: localConv.id,
+      externalId: zConv.id,
+      updatedTimeMs: lastMessageAt.getTime(),
+    });
     conversationsSynced++;
   }
 
-  // 3. Sync messages for the 10 most recent conversations
-  for (const item of syncedConvs.slice(0, 10)) {
+  // 3. Sync messages for the 15 most recent conversations (ordered by updatedTime desc)
+  const topRecent = [...syncedConvs]
+    .sort((a, b) => b.updatedTimeMs - a.updatedTimeMs)
+    .slice(0, 15);
+
+  for (const item of topRecent) {
     try {
       const count = await syncZernioMessagesForConversation(item.localId, item.externalId);
       messagesSynced += count;
