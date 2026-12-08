@@ -169,6 +169,12 @@ export default function DashboardPage() {
   };
 
   const completedMissions = missions.filter((m) => m.completed).length;
+  const missionProgressPct =
+    missions.length > 0 ? Math.round((completedMissions / missions.length) * 100) : 0;
+  const maxChannelExecutions = Math.max(
+    1,
+    ...interactionStats.map((s) => s.executions)
+  );
 
   const connectedPlatformsSummary =
     activeZernioAccounts.length > 0
@@ -185,15 +191,15 @@ export default function DashboardPage() {
           .join(", ") || "Nenhum canal ativo";
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 pb-32 sm:px-6 sm:py-8 sm:pb-32">
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 pb-12 sm:px-6 sm:py-8">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200/80 pb-5 dark:border-white/[0.07]">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-white">
               Olá, Raphael!
             </h1>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-300">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200/80 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 dark:border-indigo-500/25 dark:bg-indigo-500/10 dark:text-indigo-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               {primaryAccount?.username || "@resumeai.raphael"}
             </span>
@@ -203,20 +209,20 @@ export default function DashboardPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <Link
             href="/settings"
-            className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-700 shadow-2xs transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-white/[0.08] dark:bg-[#111114] dark:text-zinc-300 dark:shadow-none dark:hover:border-white/[0.15]"
+            className="inline-flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-xs font-medium text-zinc-700 shadow-2xs transition hover:border-zinc-300 hover:bg-zinc-50 dark:border-white/[0.08] dark:bg-[#0f1117] dark:text-zinc-300 dark:shadow-none dark:hover:border-white/[0.16] dark:hover:bg-[#161922]"
           >
             <span
               className={cn(
                 "h-2 w-2 rounded-full",
                 connectedChannelsCount > 0
-                  ? "bg-emerald-500"
+                  ? "bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.6)]"
                   : "bg-zinc-400 dark:bg-zinc-600"
               )}
             />
-            <span>
+            <span className="tabular-nums">
               {connectedChannelsCount}{" "}
               {connectedChannelsCount === 1 ? "canal conectado" : "canais conectados"}
             </span>
@@ -224,7 +230,7 @@ export default function DashboardPage() {
 
           <Link
             href="/automations"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white shadow-sm shadow-indigo-600/20 transition hover:bg-indigo-500"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-sm shadow-indigo-600/25 transition hover:bg-indigo-500"
           >
             <Plus className="h-3.5 w-3.5" />
             Nova Automação
@@ -235,110 +241,139 @@ export default function DashboardPage() {
       {/* KPI Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {/* Card 1: Conversas & Contatos reais do Neon */}
-        <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <Link
+          href="/chat"
+          className="group rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs transition hover:border-pink-300/80 dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)] dark:hover:border-pink-500/30"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Conversas & Contatos (Neon)
+              Conversas & Contatos
             </span>
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-pink-50 text-pink-600 dark:bg-pink-500/10 dark:text-pink-400">
-              <UserPlus className="h-3.5 w-3.5" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-pink-50 text-pink-600 transition group-hover:scale-105 dark:bg-pink-500/10 dark:text-pink-400">
+              <UserPlus className="h-4 w-4" />
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <p className="text-3xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+            <p className="text-3xl font-semibold tracking-tight text-zinc-950 tabular-nums dark:text-white">
               {isLoading ? "—" : conversations.length}
             </p>
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs font-medium text-zinc-500 tabular-nums dark:text-zinc-400">
               conversas · {isLoading ? "—" : contacts.length} contatos
             </span>
           </div>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            {unreadMessagesCount > 0
-              ? `${unreadMessagesCount} ${
-                  unreadMessagesCount === 1 ? "mensagem não lida" : "mensagens não lidas"
-                }`
-              : `${totalLeadsCaptured} leads capturados`}
-          </p>
-        </div>
+          <div className="mt-2.5 flex items-center justify-between text-xs">
+            <span
+              className={cn(
+                "font-medium",
+                unreadMessagesCount > 0
+                  ? "text-indigo-600 dark:text-indigo-400"
+                  : "text-zinc-500 dark:text-zinc-400"
+              )}
+            >
+              {unreadMessagesCount > 0
+                ? `${unreadMessagesCount} ${
+                    unreadMessagesCount === 1 ? "não lida" : "não lidas"
+                  }`
+                : `${totalLeadsCaptured} leads capturados`}
+            </span>
+            <span className="text-[11px] text-zinc-400 transition group-hover:text-zinc-600 dark:text-zinc-500 dark:group-hover:text-zinc-300">
+              Abrir chat →
+            </span>
+          </div>
+        </Link>
 
         {/* Card 2: Fluxos Ativos vs Pausados */}
-        <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <Link
+          href="/automations"
+          className="group rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs transition hover:border-indigo-300/80 dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)] dark:hover:border-indigo-500/30"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
-              Fluxos Ativos vs Pausados
+              Fluxos de Automação
             </span>
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400">
-              <Workflow className="h-3.5 w-3.5" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 transition group-hover:scale-105 dark:bg-indigo-500/10 dark:text-indigo-400">
+              <Workflow className="h-4 w-4" />
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <p className="text-3xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+            <p className="text-3xl font-semibold tracking-tight text-zinc-950 tabular-nums dark:text-white">
               {isLoading ? "—" : activeFlowsCount}
             </p>
             <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
               ativos
             </span>
             <span className="text-xs text-zinc-400 dark:text-zinc-600">/</span>
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs font-medium text-zinc-500 tabular-nums dark:text-zinc-400">
               {isLoading ? "—" : pausedFlowsCount} pausados
             </span>
           </div>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            {totalExecutions} execuções totais registradas
-          </p>
-        </div>
+          <div className="mt-2.5 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="tabular-nums">{totalExecutions} execuções totais</span>
+            <span className="text-[11px] text-zinc-400 transition group-hover:text-zinc-600 dark:text-zinc-500 dark:group-hover:text-zinc-300">
+              Gerenciar →
+            </span>
+          </div>
+        </Link>
 
         {/* Card 3: Canais Conectados */}
-        <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <Link
+          href="/settings"
+          className="group rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs transition hover:border-emerald-300/80 dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)] dark:hover:border-emerald-500/30"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
               Canais Conectados
             </span>
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400">
-              <Radio className="h-3.5 w-3.5" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 transition group-hover:scale-105 dark:bg-emerald-500/10 dark:text-emerald-400">
+              <Radio className="h-4 w-4" />
             </div>
           </div>
-          <p className="mt-3 text-3xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+          <p className="mt-3 text-3xl font-semibold tracking-tight text-zinc-950 tabular-nums dark:text-white">
             {accountsLoading ? "—" : connectedChannelsCount}
           </p>
-          <p className="mt-1 truncate text-xs text-zinc-500 dark:text-zinc-400">
-            {accountsLoading ? "Verificando Zernio..." : connectedPlatformsSummary}
-          </p>
-        </div>
+          <div className="mt-2.5 flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="truncate">
+              {accountsLoading ? "Verificando Zernio..." : connectedPlatformsSummary}
+            </span>
+            <span className="shrink-0 text-[11px] text-zinc-400 transition group-hover:text-zinc-600 dark:text-zinc-500 dark:group-hover:text-zinc-300">
+              Configurar →
+            </span>
+          </div>
+        </Link>
 
         {/* Card 4: Cliques & Tempo Economizado */}
-        <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <div className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
               Cliques & Tempo Ganho
             </span>
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400">
-              <MousePointerClick className="h-3.5 w-3.5" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400">
+              <MousePointerClick className="h-4 w-4" />
             </div>
           </div>
           <div className="mt-3 flex items-baseline gap-2">
-            <p className="text-3xl font-semibold tracking-tight text-zinc-950 dark:text-white">
+            <p className="text-3xl font-semibold tracking-tight text-zinc-950 tabular-nums dark:text-white">
               {totalClicks}
             </p>
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs font-medium text-zinc-500 tabular-nums dark:text-zinc-400">
               cliques ({ctr}% CTR)
             </span>
           </div>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+          <p className="mt-2.5 text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
             {savedHours}h {savedRemainingMinutes}m economizados em atendimento
           </p>
         </div>
       </div>
 
       {/* Ações Rápidas & Status Zernio */}
-      <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+      <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
                 Ações Rápidas & Status Zernio
               </h2>
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 {accountsLoading
                   ? "Sincronizando..."
@@ -350,62 +385,58 @@ export default function DashboardPage() {
             </p>
           </div>
 
-          {syncFeedback && (
-            <div
-              role="status"
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium",
-                syncFeedback.type === "success"
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
-                  : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
-              )}
-            >
-              {syncFeedback.type === "success" ? (
-                <Check className="h-3.5 w-3.5" />
-              ) : (
-                <AlertCircle className="h-3.5 w-3.5" />
-              )}
-              <span>{syncFeedback.text}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Connected Accounts Pills */}
-        <div className="mt-4 flex flex-wrap gap-2">
-          {activeZernioAccounts.length > 0 ? (
-            activeZernioAccounts.map((acc) => (
-              <div
-                key={acc.id}
-                className="inline-flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-1.5 text-xs dark:border-white/[0.08] dark:bg-white/[0.03]"
-              >
-                {acc.platform.includes("youtube") ? (
-                  <YoutubeIcon className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />
-                ) : (
-                  <Camera className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
-                )}
+          <div className="flex flex-wrap items-center gap-2">
+            {activeZernioAccounts.length > 0 ? (
+              activeZernioAccounts.map((acc) => (
+                <div
+                  key={acc.id}
+                  className="inline-flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-1.5 text-xs dark:border-white/[0.07] dark:bg-[#161922]"
+                >
+                  {acc.platform.includes("youtube") ? (
+                    <YoutubeIcon className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />
+                  ) : (
+                    <Camera className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
+                  )}
+                  <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                    {acc.username}
+                  </span>
+                  <span className="rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    {acc.statusLabel}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-1.5 text-xs dark:border-white/[0.07] dark:bg-[#161922]">
+                <Camera className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
                 <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                  {acc.name}
+                  @resumeai.raphael
                 </span>
                 <span className="text-zinc-500 dark:text-zinc-400">
-                  {acc.username}
-                </span>
-                <span className="rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
-                  {acc.statusLabel}
+                  Zernio Bridge
                 </span>
               </div>
-            ))
-          ) : (
-            <div className="inline-flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-1.5 text-xs dark:border-white/[0.08] dark:bg-white/[0.03]">
-              <Camera className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
-              <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                @resumeai.raphael
-              </span>
-              <span className="text-zinc-500 dark:text-zinc-400">
-                Zernio Bridge
-              </span>
-            </div>
-          )}
+            )}
+          </div>
         </div>
+
+        {syncFeedback && (
+          <div
+            role="status"
+            className={cn(
+              "mt-3 inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium",
+              syncFeedback.type === "success"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300"
+                : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300"
+            )}
+          >
+            {syncFeedback.type === "success" ? (
+              <Check className="h-3.5 w-3.5" />
+            ) : (
+              <AlertCircle className="h-3.5 w-3.5" />
+            )}
+            <span>{syncFeedback.text}</span>
+          </div>
+        )}
 
         {/* Action Buttons Grid */}
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -413,7 +444,7 @@ export default function DashboardPage() {
             type="button"
             onClick={handleSyncInstagram}
             disabled={syncing}
-            className="group flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-left transition hover:border-pink-300 hover:bg-pink-50/50 disabled:cursor-wait disabled:opacity-60 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-pink-500/30 dark:hover:bg-pink-500/10"
+            className="group flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-left transition hover:border-pink-300 hover:bg-pink-50/50 disabled:cursor-wait disabled:opacity-60 dark:border-white/[0.07] dark:bg-[#161922]/70 dark:hover:border-pink-500/30 dark:hover:bg-pink-500/10"
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-100 text-pink-600 dark:bg-pink-500/15 dark:text-pink-400">
               <RefreshCw
@@ -432,7 +463,7 @@ export default function DashboardPage() {
 
           <Link
             href="/chat"
-            className="group flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-indigo-500/30 dark:hover:bg-indigo-500/10"
+            className="group flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-left transition hover:border-indigo-300 hover:bg-indigo-50/50 dark:border-white/[0.07] dark:bg-[#161922]/70 dark:hover:border-indigo-500/30 dark:hover:bg-indigo-500/10"
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-400">
               <MessageSquareText className="h-4 w-4" />
@@ -443,7 +474,7 @@ export default function DashboardPage() {
                   Abrir Live Chat
                 </p>
                 {unreadMessagesCount > 0 && (
-                  <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                  <span className="rounded-full bg-indigo-600 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
                     {unreadMessagesCount}
                   </span>
                 )}
@@ -456,7 +487,7 @@ export default function DashboardPage() {
 
           <Link
             href="/automations"
-            className="group flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-left transition hover:border-violet-300 hover:bg-violet-50/50 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-violet-500/30 dark:hover:bg-violet-500/10"
+            className="group flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-left transition hover:border-violet-300 hover:bg-violet-50/50 dark:border-white/[0.07] dark:bg-[#161922]/70 dark:hover:border-violet-500/30 dark:hover:bg-violet-500/10"
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-600 dark:bg-violet-500/15 dark:text-violet-400">
               <Sparkles className="h-4 w-4" />
@@ -473,7 +504,7 @@ export default function DashboardPage() {
 
           <Link
             href="/youtube"
-            className="group flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-left transition hover:border-red-300 hover:bg-red-50/50 dark:border-white/[0.08] dark:bg-white/[0.02] dark:hover:border-red-500/30 dark:hover:bg-red-500/10"
+            className="group flex items-center gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/70 p-3.5 text-left transition hover:border-red-300 hover:bg-red-50/50 dark:border-white/[0.07] dark:bg-[#161922]/70 dark:hover:border-red-500/30 dark:hover:bg-red-500/10"
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-600 dark:bg-red-500/15 dark:text-red-400">
               <YoutubeIcon className="h-4 w-4" />
@@ -491,7 +522,7 @@ export default function DashboardPage() {
       </section>
 
       {/* Interações por tipo de gatilho */}
-      <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+      <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-zinc-950 dark:text-white">
@@ -512,10 +543,13 @@ export default function DashboardPage() {
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {interactionStats.map((stat) => {
             const Icon = stat.icon;
+            const sharePct = Math.round(
+              (stat.executions / maxChannelExecutions) * 100
+            );
             return (
               <div
                 key={stat.label}
-                className="rounded-xl border border-zinc-200/70 bg-zinc-50/70 p-3.5 dark:border-white/[0.06] dark:bg-white/[0.02]"
+                className="flex flex-col justify-between rounded-xl border border-zinc-200/70 bg-zinc-50/70 p-3.5 dark:border-white/[0.06] dark:bg-[#161922]/60"
               >
                 <div className="flex items-center justify-between">
                   <div
@@ -526,16 +560,24 @@ export default function DashboardPage() {
                   >
                     <Icon className={cn("h-3.5 w-3.5", stat.accent)} />
                   </div>
-                  <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                  <span className="text-[11px] font-medium tabular-nums text-zinc-500 dark:text-zinc-400">
                     {stat.flowCount} {stat.flowCount === 1 ? "fluxo" : "fluxos"}
                   </span>
                 </div>
-                <p className="mt-2.5 text-2xl font-semibold text-zinc-950 dark:text-white">
-                  {stat.executions}
-                </p>
-                <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
-                  {stat.label}
-                </p>
+                <div className="mt-3">
+                  <p className="text-2xl font-semibold tabular-nums text-zinc-950 dark:text-white">
+                    {stat.executions}
+                  </p>
+                  <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">
+                    {stat.label}
+                  </p>
+                </div>
+                <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-zinc-200/80 dark:bg-white/[0.06]">
+                  <div
+                    className="h-full rounded-full bg-indigo-500/80 transition-all"
+                    style={{ width: `${Math.max(stat.executions > 0 ? 12 : 0, sharePct)}%` }}
+                  />
+                </div>
               </div>
             );
           })}
@@ -545,7 +587,7 @@ export default function DashboardPage() {
       {/* Two-Column: Primeiros Passos + Automações Recentes */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
         {/* Missions */}
-        <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs lg:col-span-2 dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs lg:col-span-2 dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]">
           <div className="flex items-center justify-between">
             <div>
               <span className="inline-flex rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
@@ -555,9 +597,17 @@ export default function DashboardPage() {
                 Complete sua configuração
               </h2>
             </div>
-            <span className="text-xs font-mono font-medium text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs font-mono font-medium tabular-nums text-zinc-500 dark:text-zinc-400">
               {completedMissions}/{missions.length}
             </span>
+          </div>
+
+          {/* Progress Bar */}
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-white/[0.06]">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-500 transition-all duration-300"
+              style={{ width: `${missionProgressPct}%` }}
+            />
           </div>
 
           <div className="mt-4 space-y-2.5">
@@ -565,7 +615,7 @@ export default function DashboardPage() {
               <Link
                 key={mission.id}
                 href={mission.href}
-                className="flex items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-3.5 py-2.5 transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-white/[0.06] dark:bg-white/[0.02] dark:hover:border-indigo-500/30 dark:hover:bg-white/[0.04]"
+                className="flex items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-3.5 py-2.5 transition hover:border-indigo-300 hover:bg-indigo-50/40 dark:border-white/[0.06] dark:bg-[#161922]/60 dark:hover:border-indigo-500/30 dark:hover:bg-[#161922]"
               >
                 <div className="flex items-center gap-2.5">
                   {mission.completed ? (
@@ -582,7 +632,7 @@ export default function DashboardPage() {
                     </p>
                   </div>
                 </div>
-                <span className="text-[11px] font-mono text-zinc-500 dark:text-zinc-400">
+                <span className="text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400">
                   {mission.progress}/{mission.target}
                 </span>
               </Link>
@@ -591,7 +641,7 @@ export default function DashboardPage() {
         </section>
 
         {/* Recent Automations */}
-        <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs lg:col-span-3 dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs lg:col-span-3 dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]">
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-semibold text-zinc-950 dark:text-white">
@@ -634,7 +684,7 @@ export default function DashboardPage() {
               {flows.slice(0, 4).map((flow) => (
                 <div
                   key={flow.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-4 py-3 transition hover:border-zinc-300 dark:border-white/[0.06] dark:bg-white/[0.02] dark:hover:border-white/[0.12]"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 px-4 py-3 transition hover:border-zinc-300 dark:border-white/[0.06] dark:bg-[#161922]/60 dark:hover:border-white/[0.12]"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -646,7 +696,7 @@ export default function DashboardPage() {
                       </Link>
                       <ChannelBadge channel={flow.channel} />
                     </div>
-                    <p className="mt-0.5 truncate text-xs text-zinc-500 dark:text-zinc-400">
+                    <p className="mt-0.5 truncate text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
                       {flow.executions} execuções · {flow.leadsCaptured} leads capturados
                     </p>
                   </div>
@@ -703,7 +753,7 @@ export default function DashboardPage() {
                 key={tpl.id}
                 type="button"
                 onClick={() => handleTemplateClick(tpl)}
-                className="group flex flex-col items-start rounded-2xl border border-zinc-200/80 bg-white p-4 text-left shadow-xs transition hover:border-indigo-300 hover:shadow-md dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none dark:hover:border-indigo-500/40 dark:hover:bg-[#15151a]"
+                className="group flex flex-col items-start rounded-2xl border border-zinc-200/80 bg-white p-4 text-left shadow-xs transition hover:border-indigo-300 hover:shadow-md dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)] dark:hover:border-indigo-500/40 dark:hover:bg-[#161922]"
               >
                 <div className="flex w-full items-center justify-between">
                   <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-100 text-indigo-600 transition group-hover:bg-indigo-50 dark:bg-white/[0.05] dark:text-indigo-400 dark:group-hover:bg-indigo-500/20">

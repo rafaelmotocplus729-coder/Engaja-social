@@ -444,9 +444,9 @@ export default function YoutubeStudioPage() {
     .filter(Boolean).length;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 pb-32 sm:px-6 sm:py-8 sm:pb-32">
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 pb-12 sm:px-6 sm:py-8">
       {/* Header & Connected YouTube Account */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200/80 pb-5 dark:border-white/[0.07]">
         <div>
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-50 text-red-600 dark:bg-red-500/15 dark:text-red-400">
@@ -464,7 +464,7 @@ export default function YoutubeStudioPage() {
         </div>
 
         {/* Connected Zernio YouTube Account Card */}
-        <div className="flex items-center gap-3 rounded-2xl border border-zinc-200/80 bg-white px-4 py-2.5 shadow-2xs dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <div className="flex items-center gap-3 rounded-2xl border border-zinc-200/80 bg-white px-4 py-2.5 shadow-2xs dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-none">
           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-red-600 text-xs font-bold text-white">
             RA
           </div>
@@ -488,7 +488,7 @@ export default function YoutubeStudioPage() {
       {/* Main Grid: SEO Form + vidIQ Score & Checklist */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         {/* Left: SEO Analyzer Form */}
-        <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs lg:col-span-7 dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <section className="rounded-2xl border border-zinc-200/80 bg-white p-5 shadow-xs lg:col-span-7 dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-[inset_0_1px_0_0_rgba(255,255,255,0.03)]">
           <div className="flex items-center justify-between border-b border-zinc-200/70 pb-4 dark:border-white/[0.06]">
             <div className="flex items-center gap-2">
               <TrendingUp className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />

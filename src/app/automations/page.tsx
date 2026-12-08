@@ -290,9 +290,9 @@ function FlowBuilderBody({
   };
 
   return (
-    <div className="flex h-[calc(100vh-1px)] flex-col bg-slate-50 dark:bg-[#09090b]">
+    <div className="flex h-[calc(100vh-3.5rem)] flex-col bg-slate-50 md:h-screen dark:bg-[#08090c]">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200 bg-white px-5 py-3 dark:border-white/[0.08] dark:bg-[#0c0c0f]">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-5 py-3 dark:border-white/[0.07] dark:bg-[#0c0e14]">
         <div className="flex items-center gap-3">
           <h1 className="text-sm font-semibold text-zinc-900 dark:text-white">
             Automações
@@ -456,7 +456,7 @@ function FlowBuilderBody({
       {/* 3-Column Builder */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left: Flows & Blocks */}
-        <div className="flex w-64 shrink-0 flex-col border-r border-zinc-200 bg-white dark:border-white/[0.08] dark:bg-[#0e0e12]">
+        <div className="flex w-64 shrink-0 flex-col border-r border-zinc-200/80 bg-white dark:border-white/[0.07] dark:bg-[#0c0e14]">
           <div className="border-b border-zinc-200 p-3 dark:border-white/[0.08]">
             <div className="flex items-center justify-between">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
@@ -581,7 +581,7 @@ function FlowBuilderBody({
         </div>
 
         {/* Center: React Flow Canvas */}
-        <div className="relative flex-1 bg-slate-50 dark:bg-[#09090b]">
+        <div className="relative flex-1 bg-slate-50 dark:bg-[#08090c]">
           {activeFlow ? (
             <ReactFlow
               forceColorMode={theme}
@@ -641,7 +641,7 @@ function FlowBuilderBody({
         </div>
 
         {/* Right: Node Inspector */}
-        <div className="w-72 shrink-0 overflow-y-auto border-l border-zinc-200 bg-white p-4 dark:border-white/[0.08] dark:bg-[#0e0e12]">
+        <div className="w-76 shrink-0 overflow-y-auto border-l border-zinc-200/80 bg-white p-4 dark:border-white/[0.07] dark:bg-[#0c0e14]">
           <div className="flex items-center justify-between gap-2">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
               Propriedades do Bloco

@@ -27,6 +27,15 @@ const CHANNEL_LABELS: Record<ChannelType | "all", string> = {
   messenger: "Messenger",
 };
 
+function sanitizeMessageDisplay(text?: string | null): string {
+  if (!text) return "Mensagem sem texto";
+  const trimmed = text.trim();
+  if (!trimmed || trimmed === "[object Object]") {
+    return "Anexo ou mídia recebida";
+  }
+  return trimmed;
+}
+
 function ContactAvatar({
   name,
   avatarUrl,
@@ -77,6 +86,7 @@ export default function LiveChatPage() {
     sendMessage,
     toggleAutomationPause,
     addTagToContact,
+    updateContactStatus,
   } = useEngaja();
 
   const [channelFilter, setChannelFilter] = useState<ChannelType | "all">("all");
@@ -169,9 +179,9 @@ export default function LiveChatPage() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-1px)] overflow-hidden bg-zinc-50 dark:bg-[#09090b]">
+    <div className="flex h-[calc(100vh-3.5rem)] overflow-hidden bg-zinc-50 md:h-screen dark:bg-[#08090c]">
       {/* Left: Conversation List */}
-      <div className="flex w-80 shrink-0 flex-col border-r border-zinc-200 bg-white dark:border-white/[0.08] dark:bg-[#0c0c0f]">
+      <div className="flex w-80 shrink-0 flex-col border-r border-zinc-200/80 bg-white dark:border-white/[0.07] dark:bg-[#0c0e14]">
         <div className="border-b border-zinc-200 p-4 dark:border-white/[0.08]">
           <div className="flex items-center justify-between gap-2">
             <div>
@@ -259,12 +269,19 @@ export default function LiveChatPage() {
                       <span className="truncate text-sm font-medium text-zinc-900 dark:text-white">
                         {contact?.name || "Contato"}
                       </span>
-                      <span className="shrink-0 text-[11px] text-zinc-500">
-                        {conv.updatedAt}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {conv.unreadCount > 0 && (
+                          <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-semibold tabular-nums text-white">
+                            {conv.unreadCount}
+                          </span>
+                        )}
+                        <span className="text-[11px] tabular-nums text-zinc-500">
+                          {conv.updatedAt}
+                        </span>
+                      </div>
                     </div>
                     <p className="truncate text-xs text-zinc-600 dark:text-zinc-400">
-                      {conv.lastMessagePreview}
+                      {sanitizeMessageDisplay(conv.lastMessagePreview)}
                     </p>
                     <div className="flex items-center justify-between">
                       <ChannelBadge channel={conv.channel} />
@@ -293,11 +310,11 @@ export default function LiveChatPage() {
       </div>
 
       {/* Center: Thread */}
-      <div className="flex flex-1 flex-col bg-zinc-50 dark:bg-[#09090b]">
+      <div className="flex flex-1 flex-col bg-zinc-50 dark:bg-[#08090c]">
         {activeConv && activeContact ? (
           <>
             {/* Thread Header */}
-            <div className="flex items-center justify-between border-b border-zinc-200 bg-white px-5 py-3 dark:border-white/[0.08] dark:bg-[#0c0c0f]">
+            <div className="flex items-center justify-between border-b border-zinc-200/80 bg-white px-5 py-3 dark:border-white/[0.07] dark:bg-[#0c0e14]">
               <div className="flex items-center gap-3">
                 <ContactAvatar
                   name={activeContact.name}
@@ -343,7 +360,7 @@ export default function LiveChatPage() {
             </div>
 
             {/* Messages */}
-            <div className="flex-1 space-y-3 overflow-y-auto p-6 pb-24">
+            <div className="flex-1 space-y-3 overflow-y-auto p-6">
               {activeConv.messages.map((msg) => {
                 const isIncoming = msg.sender === "contact";
                 return (
@@ -358,10 +375,10 @@ export default function LiveChatPage() {
                       className={cn(
                         "max-w-md rounded-2xl px-4 py-2.5 text-sm leading-relaxed shadow-xs",
                         isIncoming
-                          ? "border border-zinc-200 bg-white text-zinc-800 dark:border-white/[0.08] dark:bg-[#141418] dark:text-zinc-100"
+                          ? "rounded-tl-sm border border-zinc-200 bg-white text-zinc-800 dark:border-white/[0.07] dark:bg-[#13161f] dark:text-zinc-100"
                           : msg.sender === "bot"
-                          ? "border border-indigo-200 bg-indigo-50 text-indigo-950 dark:border-indigo-500/25 dark:bg-indigo-600/20 dark:text-indigo-100"
-                          : "bg-indigo-600 text-white"
+                          ? "rounded-tr-sm border border-indigo-200 bg-indigo-50 text-indigo-950 dark:border-indigo-500/25 dark:bg-indigo-600/20 dark:text-indigo-100"
+                          : "rounded-tr-sm bg-indigo-600 text-white"
                       )}
                     >
                       <div className="mb-1 flex items-center gap-1.5 text-[10px] font-medium opacity-75">
@@ -376,9 +393,9 @@ export default function LiveChatPage() {
                         ) : (
                           <span>{activeContact.name}</span>
                         )}
-                        <span>· {msg.timestamp}</span>
+                        <span className="tabular-nums">· {msg.timestamp}</span>
                       </div>
-                      {msg.content}
+                      {sanitizeMessageDisplay(msg.content)}
                     </div>
                   </div>
                 );
@@ -388,7 +405,7 @@ export default function LiveChatPage() {
             {/* Composer */}
             <form
               onSubmit={handleSend}
-              className="border-t border-zinc-200 bg-white p-4 pb-20 dark:border-white/[0.08] dark:bg-[#0c0c0f]"
+              className="border-t border-zinc-200/80 bg-white p-4 dark:border-white/[0.07] dark:bg-[#0c0e14]"
             >
               {sendFeedback && (
                 <p className="mb-2 text-[11px] font-medium text-indigo-600 dark:text-indigo-400">
@@ -401,12 +418,12 @@ export default function LiveChatPage() {
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   placeholder="Digite uma resposta para o cliente..."
-                  className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white dark:placeholder:text-zinc-500"
+                  className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.08] dark:bg-[#13161f] dark:text-white dark:placeholder:text-zinc-500"
                 />
                 <button
                   type="submit"
                   disabled={!draft.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-medium text-white transition hover:bg-indigo-500 disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-medium text-white shadow-xs transition hover:bg-indigo-500 disabled:opacity-40"
                 >
                   Enviar <Send className="h-3.5 w-3.5" />
                 </button>
@@ -449,21 +466,76 @@ export default function LiveChatPage() {
 
       {/* Right: Contact CRM Sidebar */}
       {activeContact && (
-        <div className="hidden w-72 shrink-0 flex-col border-l border-zinc-200 bg-white p-4 dark:border-white/[0.08] dark:bg-[#0c0c0f] xl:flex">
+        <div className="hidden w-76 shrink-0 flex-col overflow-y-auto border-l border-zinc-200/80 bg-white p-4 dark:border-white/[0.07] dark:bg-[#0c0e14] xl:flex">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
             Perfil do Contato
           </p>
-          <div className="mt-4 space-y-3 text-xs">
-            <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
-              <p className="text-zinc-500 dark:text-zinc-400">
-                Pontuação de Interesse
+
+          <div className="mt-3 flex items-center gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-white/[0.06] dark:bg-[#13161f]">
+            <ContactAvatar
+              name={activeContact.name}
+              avatarUrl={activeContact.avatarUrl}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-semibold text-zinc-900 dark:text-white">
+                {activeContact.name}
               </p>
-              <p className="mt-1 text-lg font-semibold text-emerald-600 dark:text-emerald-400">
-                {activeContact.leadScore}/100
+              <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                {activeContact.handle}
               </p>
             </div>
+          </div>
 
-            <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3 dark:border-white/[0.06] dark:bg-white/[0.02]">
+          <div className="mt-3 space-y-3 text-xs">
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-white/[0.06] dark:bg-[#13161f]">
+              <div className="flex items-center justify-between">
+                <p className="text-zinc-500 dark:text-zinc-400">
+                  Pontuação de Interesse
+                </p>
+                <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {activeContact.leadScore}/100
+                </span>
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-white/[0.08]">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    activeContact.leadScore >= 70
+                      ? "bg-emerald-500"
+                      : activeContact.leadScore >= 40
+                      ? "bg-amber-500"
+                      : "bg-zinc-400"
+                  )}
+                  style={{ width: `${Math.min(100, Math.max(0, activeContact.leadScore))}%` }}
+                />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-white/[0.06] dark:bg-[#13161f]">
+              <label
+                htmlFor="chat-contact-stage"
+                className="block text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
+              >
+                Estágio no Funil
+              </label>
+              <select
+                id="chat-contact-stage"
+                value={activeContact.status}
+                onChange={(e) =>
+                  updateContactStatus(
+                    activeContact.id,
+                    e.target.value as "lead" | "qualified" | "customer"
+                  )
+                }
+                className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.08] dark:bg-[#0c0e14] dark:text-zinc-100"
+              >
+                <option value="lead">Novo Contato</option>
+                <option value="qualified">Qualificado</option>
+                <option value="customer">Cliente</option>
+              </select>
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 dark:border-white/[0.06] dark:bg-[#13161f]">
               <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-300">
                 <Phone className="h-3.5 w-3.5 text-zinc-400 dark:text-zinc-500" />
                 <span>{activeContact.phone || "Não informado"}</span>
@@ -497,7 +569,7 @@ export default function LiveChatPage() {
                   value={newTag}
                   onChange={(e) => setNewTag(e.target.value)}
                   placeholder="Nova etiqueta..."
-                  className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.08] dark:bg-black/40 dark:text-white"
+                  className="flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.08] dark:bg-[#13161f] dark:text-white"
                 />
                 <button
                   type="submit"

@@ -30,9 +30,9 @@ export default function RootLayout({
     <html
       lang="pt-BR"
       suppressHydrationWarning
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${geistSans.variable} ${geistMono.variable} dark h-full antialiased`}
     >
-      <body className="min-h-full bg-[#f8fafc] text-zinc-950 selection:bg-indigo-500/20 selection:text-indigo-900 dark:bg-[#09090b] dark:text-zinc-100 dark:selection:bg-indigo-500/30 dark:selection:text-indigo-200">
+      <body className="min-h-full bg-[#f8fafc] text-zinc-950 selection:bg-indigo-500/20 selection:text-indigo-900 dark:bg-[#08090c] dark:text-zinc-100 dark:selection:bg-indigo-500/30 dark:selection:text-indigo-200">
         <ThemeProvider>
           <EngajaProvider>
             <AppShell>{children}</AppShell>

@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Search, UserPlus, Tag, PauseCircle, Users } from "lucide-react";
+import Link from "next/link";
+import { Search, UserPlus, Tag, PauseCircle, Users, MessageSquareText } from "lucide-react";
 import { useEngaja } from "@/context/engaja-context";
 import { ChannelBadge } from "@/components/channel-badge";
 import { ChannelType, ContactStatus } from "@/types/engaja";
@@ -29,6 +30,7 @@ export default function CrmPage() {
   const { contacts, isLoading, addContact, updateContactStatus } = useEngaja();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<ContactStatus | "all">("all");
+  const [channelFilter, setChannelFilter] = useState<ChannelType | "all">("all");
   const [showAdd, setShowAdd] = useState(false);
 
   const [name, setName] = useState("");
@@ -37,9 +39,19 @@ export default function CrmPage() {
   const [channel, setChannel] = useState<ChannelType>("instagram");
   const [tagsInput, setTagsInput] = useState("contato-manual");
 
+  const stageCounts = useMemo(() => {
+    return {
+      all: contacts.length,
+      lead: contacts.filter((c) => c.status === "lead").length,
+      qualified: contacts.filter((c) => c.status === "qualified").length,
+      customer: contacts.filter((c) => c.status === "customer").length,
+    };
+  }, [contacts]);
+
   const filtered = useMemo(() => {
     return contacts.filter((c) => {
       if (statusFilter !== "all" && c.status !== statusFilter) return false;
+      if (channelFilter !== "all" && c.channel !== channelFilter) return false;
       if (!search.trim()) return true;
       const q = search.toLowerCase();
       return (
@@ -48,7 +60,7 @@ export default function CrmPage() {
         c.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [contacts, statusFilter, search]);
+  }, [contacts, statusFilter, channelFilter, search]);
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,8 +86,8 @@ export default function CrmPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-6 py-8">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-6 pb-12 sm:px-6 sm:py-8">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200/80 pb-5 dark:border-white/[0.07]">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-white">
             Contatos
@@ -87,10 +99,39 @@ export default function CrmPage() {
 
         <button
           onClick={() => setShowAdd((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-sm transition hover:bg-indigo-500"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white shadow-sm shadow-indigo-600/25 transition hover:bg-indigo-500"
         >
           <UserPlus className="h-3.5 w-3.5" /> Adicionar Contato
         </button>
+      </div>
+
+      {/* Summary Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          { key: "all" as const, label: "Total de Contatos", count: stageCounts.all, accent: "text-zinc-950 dark:text-white" },
+          { key: "lead" as const, label: "Novos Contatos", count: stageCounts.lead, accent: "text-indigo-600 dark:text-indigo-400" },
+          { key: "qualified" as const, label: "Qualificados", count: stageCounts.qualified, accent: "text-amber-600 dark:text-amber-400" },
+          { key: "customer" as const, label: "Clientes", count: stageCounts.customer, accent: "text-emerald-600 dark:text-emerald-400" },
+        ].map((item) => (
+          <button
+            key={item.key}
+            type="button"
+            onClick={() => setStatusFilter(item.key)}
+            className={cn(
+              "rounded-2xl border p-4 text-left transition",
+              statusFilter === item.key
+                ? "border-indigo-300 bg-indigo-50/40 dark:border-indigo-500/35 dark:bg-indigo-500/10"
+                : "border-zinc-200/80 bg-white hover:border-zinc-300 dark:border-white/[0.07] dark:bg-[#0f1117] dark:hover:border-white/[0.14]"
+            )}
+          >
+            <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              {item.label}
+            </p>
+            <p className={cn("mt-1.5 text-2xl font-semibold tabular-nums", item.accent)}>
+              {isLoading ? "—" : item.count}
+            </p>
+          </button>
+        ))}
       </div>
 
       {showAdd && (
@@ -161,27 +202,32 @@ export default function CrmPage() {
           />
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {(["all", "lead", "qualified", "customer"] as const).map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={cn(
-                "rounded-lg border px-3 py-1.5 text-xs font-medium transition",
-                statusFilter === st
-                  ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-white"
-                  : "border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.08] dark:bg-[#111114] dark:text-zinc-400 dark:hover:text-white"
-              )}
-            >
-              {st === "all" ? "Todos" : STATUS_LABELS[st].label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {(["all", "instagram", "whatsapp", "messenger"] as const).map((ch) => (
+              <button
+                key={ch}
+                type="button"
+                onClick={() => setChannelFilter(ch)}
+                className={cn(
+                  "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition",
+                  channelFilter === ch
+                    ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-white"
+                    : "border-zinc-200 bg-white text-zinc-600 hover:text-zinc-900 dark:border-white/[0.07] dark:bg-[#0f1117] dark:text-zinc-400 dark:hover:text-white"
+                )}
+              >
+                {ch === "all"
+                  ? "Todos canais"
+                  : ch.charAt(0).toUpperCase() + ch.slice(1)}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {/* Table or Empty State */}
       {isLoading ? (
-        <div className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-6 dark:border-white/[0.08] dark:bg-[#111114]">
+        <div className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-6 dark:border-white/[0.07] dark:bg-[#0f1117]">
           {[1, 2, 3].map((i) => (
             <div
               key={i}
@@ -190,9 +236,9 @@ export default function CrmPage() {
           ))}
         </div>
       ) : filtered.length > 0 ? (
-        <div className="overflow-x-auto rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-white/[0.08] dark:bg-[#111114] dark:shadow-none">
+        <div className="overflow-x-auto rounded-2xl border border-zinc-200/80 bg-white shadow-sm dark:border-white/[0.07] dark:bg-[#0f1117] dark:shadow-none">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-white/[0.08] dark:bg-white/[0.02] dark:text-zinc-400">
+            <thead className="border-b border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Contato</th>
                 <th className="px-4 py-3 font-medium">Canal</th>
@@ -200,6 +246,7 @@ export default function CrmPage() {
                 <th className="px-4 py-3 font-medium">Etiquetas</th>
                 <th className="px-4 py-3 font-medium">Pontuação</th>
                 <th className="px-4 py-3 font-medium">Última Interação</th>
+                <th className="px-4 py-3 text-right font-medium">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-white/[0.05]">
@@ -249,19 +296,19 @@ export default function CrmPage() {
                     >
                       <option
                         value="lead"
-                        className="bg-white text-zinc-900 dark:bg-[#111114] dark:text-white"
+                        className="bg-white text-zinc-900 dark:bg-[#0f1117] dark:text-white"
                       >
                         Novo Contato
                       </option>
                       <option
                         value="qualified"
-                        className="bg-white text-zinc-900 dark:bg-[#111114] dark:text-white"
+                        className="bg-white text-zinc-900 dark:bg-[#0f1117] dark:text-white"
                       >
                         Qualificado
                       </option>
                       <option
                         value="customer"
-                        className="bg-white text-zinc-900 dark:bg-[#111114] dark:text-white"
+                        className="bg-white text-zinc-900 dark:bg-[#0f1117] dark:text-white"
                       >
                         Cliente
                       </option>
@@ -280,11 +327,37 @@ export default function CrmPage() {
                       ))}
                     </div>
                   </td>
-                  <td className="px-4 py-3.5 font-semibold text-emerald-600 dark:text-emerald-400">
-                    {contact.leadScore}
+                  <td className="px-4 py-3.5">
+                    <div className="flex items-center gap-2">
+                      <div className="h-1.5 w-14 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/[0.08]">
+                        <div
+                          className={cn(
+                            "h-full rounded-full",
+                            contact.leadScore >= 70
+                              ? "bg-emerald-500"
+                              : contact.leadScore >= 40
+                              ? "bg-amber-500"
+                              : "bg-zinc-400"
+                          )}
+                          style={{ width: `${Math.min(100, Math.max(0, contact.leadScore))}%` }}
+                        />
+                      </div>
+                      <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {contact.leadScore}
+                      </span>
+                    </div>
                   </td>
-                  <td className="px-4 py-3.5 text-zinc-500 dark:text-zinc-400">
+                  <td className="px-4 py-3.5 tabular-nums text-zinc-500 dark:text-zinc-400">
                     {contact.lastInteractionAt}
+                  </td>
+                  <td className="px-4 py-3.5 text-right">
+                    <Link
+                      href="/chat"
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-zinc-300 dark:hover:border-indigo-500/30 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
+                    >
+                      <MessageSquareText className="h-3 w-3" />
+                      Chat
+                    </Link>
                   </td>
                 </tr>
               ))}

@@ -35,14 +35,16 @@ function applyThemeClass(theme: Theme) {
 
 function getThemeSnapshot(): Theme {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light";
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === "light" || saved === "dark") return saved;
+    return "dark";
   } catch {
-    return "light";
+    return "dark";
   }
 }
 
 function getServerSnapshot(): Theme {
-  return "light";
+  return "dark";
 }
 
 function subscribeTheme(callback: () => void) {

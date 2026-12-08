@@ -92,7 +92,7 @@ export function EngajaFlowNode({ id, data, selected }: NodeProps<EngajaNodeType>
   return (
     <div
       className={cn(
-        "group relative w-64 rounded-xl border bg-white p-3 shadow-md transition dark:bg-[#131317] dark:shadow-xl",
+        "group relative w-68 rounded-2xl border bg-white p-3.5 shadow-md transition dark:bg-[#0f1117] dark:shadow-[0_12px_32px_rgba(0,0,0,0.5)]",
         selected
           ? "border-indigo-500 ring-2 ring-indigo-500/25 dark:border-indigo-400 dark:ring-indigo-500/30"
           : `${style.border} hover:border-zinc-400 dark:hover:border-white/25`
@@ -102,7 +102,7 @@ export function EngajaFlowNode({ id, data, selected }: NodeProps<EngajaNodeType>
         <Handle
           type="target"
           position={Position.Left}
-          className="!h-2.5 !w-2.5 !border-2 !border-white !bg-indigo-500 dark:!border-[#131317] dark:!bg-indigo-400"
+          className="!h-2.5 !w-2.5 !border-2 !border-white !bg-indigo-500 dark:!border-[#0f1117] dark:!bg-indigo-400"
         />
       )}
 
