@@ -260,6 +260,9 @@ export async function syncZernioConversationsToNeon(limit = 30): Promise<{
       messagesSynced += count;
     } catch (err) {
       console.error(`[ZernioSync] Failed messages for ${item.externalId}:`, err);
+      if (err instanceof Error && err.message.includes("(429)")) {
+        break;
+      }
     }
   }
 

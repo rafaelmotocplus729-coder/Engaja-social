@@ -73,7 +73,10 @@ export async function sendZernioMessage(payload: {
 }) {
   const res = await fetch(`${ZERNIO_BASE_URL}/messages`, {
     method: "POST",
-    headers: getZernioHeaders(),
+    headers: {
+      ...getZernioHeaders(),
+      "Idempotency-Key": crypto.randomUUID(),
+    },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -88,7 +91,10 @@ export async function replyZernioComment(commentId: string, text: string) {
     `${ZERNIO_BASE_URL}/comments/${encodeURIComponent(commentId)}/replies`,
     {
       method: "POST",
-      headers: getZernioHeaders(),
+      headers: {
+        ...getZernioHeaders(),
+        "Idempotency-Key": crypto.randomUUID(),
+      },
       body: JSON.stringify({ text }),
     }
   );
