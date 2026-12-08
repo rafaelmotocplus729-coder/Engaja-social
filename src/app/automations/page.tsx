@@ -155,6 +155,19 @@ function FlowBuilderBody({
     );
   };
 
+  const deleteNode = useCallback(
+    (nodeId: string) => {
+      const target = nodes.find((n) => n.id === nodeId);
+      if (!target || target.data.kind === "trigger") return;
+      setNodes((nds) => nds.filter((n) => n.id !== nodeId));
+      setEdges((eds) =>
+        eds.filter((e) => e.source !== nodeId && e.target !== nodeId)
+      );
+      setSelectedNodeId((curr) => (curr === nodeId ? null : curr));
+    },
+    [nodes, setEdges, setNodes]
+  );
+
   const addBlock = (kind: FlowNodeKind, label: string) => {
     if (!activeFlow) return;
     nodeCounterRef.current += 1;
@@ -578,6 +591,15 @@ function FlowBuilderBody({
               onEdgesChange={onEdgesChange}
               onConnect={onConnect}
               onNodeClick={(_, node) => setSelectedNodeId(node.id)}
+              onNodesDelete={(deleted) => {
+                if (deleted.some((n) => n.id === selectedNodeId)) {
+                  setSelectedNodeId(null);
+                }
+              }}
+              onBeforeDelete={async ({ nodes: nodesToDelete }) =>
+                nodesToDelete.every((n) => n.data.kind !== "trigger")
+              }
+              deleteKeyCode={["Backspace", "Delete"]}
               nodeTypes={nodeTypes}
               fitView
             >
@@ -620,9 +642,21 @@ function FlowBuilderBody({
 
         {/* Right: Node Inspector */}
         <div className="w-72 shrink-0 overflow-y-auto border-l border-zinc-200 bg-white p-4 dark:border-white/[0.08] dark:bg-[#0e0e12]">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-            Propriedades do Bloco
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+              Propriedades do Bloco
+            </p>
+            {selectedNode && selectedNode.data.kind !== "trigger" && (
+              <button
+                type="button"
+                onClick={() => deleteNode(selectedNode.id)}
+                title="Excluir bloco"
+                className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[11px] font-medium text-red-600 transition hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/15 dark:text-red-400 dark:hover:bg-red-500/25"
+              >
+                <Trash2 className="h-3 w-3" /> Excluir
+              </button>
+            )}
+          </div>
 
           {selectedNode ? (
             <div className="mt-4 space-y-4">

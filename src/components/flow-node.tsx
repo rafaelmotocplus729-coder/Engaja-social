@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
+import { Handle, Position, useReactFlow, type NodeProps, type Node } from "@xyflow/react";
 import {
   Zap,
   MessageSquare,
@@ -13,6 +13,7 @@ import {
   Link2,
   GitBranch,
   ExternalLink,
+  Trash2,
 } from "lucide-react";
 import { FlowNodeData, FlowNodeKind } from "@/types/engaja";
 import { cn } from "@/lib/utils";
@@ -82,7 +83,8 @@ const KIND_STYLES: Record<
 
 export type EngajaNodeType = Node<FlowNodeData, "engajaNode">;
 
-export function EngajaFlowNode({ data, selected }: NodeProps<EngajaNodeType>) {
+export function EngajaFlowNode({ id, data, selected }: NodeProps<EngajaNodeType>) {
+  const { deleteElements } = useReactFlow();
   const style = KIND_STYLES[data.kind] || KIND_STYLES.message;
   const Icon = style.icon;
   const kindLabel = KIND_LABELS[data.kind] || "Bloco";
@@ -90,7 +92,7 @@ export function EngajaFlowNode({ data, selected }: NodeProps<EngajaNodeType>) {
   return (
     <div
       className={cn(
-        "w-64 rounded-xl border bg-white p-3 shadow-md transition dark:bg-[#131317] dark:shadow-xl",
+        "group relative w-64 rounded-xl border bg-white p-3 shadow-md transition dark:bg-[#131317] dark:shadow-xl",
         selected
           ? "border-indigo-500 ring-2 ring-indigo-500/25 dark:border-indigo-400 dark:ring-indigo-500/30"
           : `${style.border} hover:border-zinc-400 dark:hover:border-white/25`
@@ -121,6 +123,23 @@ export function EngajaFlowNode({ data, selected }: NodeProps<EngajaNodeType>) {
             {kindLabel}
           </p>
         </div>
+        {data.kind !== "trigger" && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void deleteElements({ nodes: [{ id }] });
+            }}
+            title="Excluir bloco"
+            aria-label="Excluir bloco"
+            className={cn(
+              "nodrag nopan shrink-0 rounded-md p-1 text-zinc-400 transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-red-400",
+              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            )}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       {data.keywords && data.keywords.length > 0 && (

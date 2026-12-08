@@ -311,6 +311,24 @@ export async function executeFlowGraph(params: {
               sentViaZernio = true;
             } catch (err) {
               console.error("[FlowEngine] Zernio send failed:", err);
+              if (resolvedButtons.length > 0) {
+                const fallbackLines = resolvedButtons
+                  .map((b) =>
+                    b.action === "url" && b.value
+                      ? `${b.label}: ${b.value}`
+                      : b.label
+                  )
+                  .join("\n");
+                try {
+                  await sendZernioMessage({
+                    conversationId: externalConversationId,
+                    message: `${messageText}\n\n${fallbackLines}`,
+                  });
+                  sentViaZernio = true;
+                } catch (fallbackErr) {
+                  console.error("[FlowEngine] Zernio fallback send failed:", fallbackErr);
+                }
+              }
             }
           }
 

@@ -27,6 +27,16 @@ function normalizePlatform(platform?: string): "instagram" | "whatsapp" | "messe
   return "instagram";
 }
 
+function asRecord(val: unknown): Record<string, unknown> | null {
+  return val && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
+}
+
+function asString(val: unknown): string | null {
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : null;
+}
+
 /**
  * Zernio Unified Webhook Receiver
  * Recebe eventos normalizados de Instagram (DM/Comentários), WhatsApp e Messenger,
@@ -43,10 +53,29 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const event = JSON.parse(rawBody);
-    const eventType = String(event.type || event.event || "unknown");
-    const data = event.data || event;
-    const channel = normalizePlatform(event.platform || data?.platform);
+    const event = JSON.parse(rawBody) as Record<string, unknown>;
+    const eventType =
+      asString(event.event) || asString(event.type) || "unknown";
+    const eventLower = eventType.toLowerCase();
+
+    const data = asRecord(event.data) || event;
+    const msgObj = asRecord(data.message) || asRecord(event.message);
+    const convObj = asRecord(data.conversation) || asRecord(event.conversation);
+    const accountObj = asRecord(data.account) || asRecord(event.account);
+    const metadataObj = asRecord(data.metadata) || asRecord(event.metadata);
+    const commentObj = asRecord(data.comment) || asRecord(event.comment);
+    const senderObj =
+      asRecord(msgObj?.sender) ||
+      asRecord(data.sender) ||
+      asRecord(data.from);
+
+    const channel = normalizePlatform(
+      asString(msgObj?.platform) ||
+        asString(accountObj?.platform) ||
+        asString(event.platform) ||
+        asString(data.platform) ||
+        undefined
+    );
 
     const log = await db.orm.public.WebhookLog.create({
       channel,
@@ -55,41 +84,65 @@ export async function POST(request: NextRequest) {
       processed: false,
     });
 
+    const direction =
+      asString(msgObj?.direction) || asString(data.direction);
     const isOutgoing =
-      data?.direction === "outgoing" ||
-      eventType.includes("sent") ||
-      data?.isEcho === true;
+      direction === "outgoing" ||
+      direction === "outbound" ||
+      eventLower.includes("sent") ||
+      data.isEcho === true ||
+      msgObj?.fromMe === true ||
+      data.fromMe === true;
 
-    const incomingText = String(
-      data?.message || data?.text || data?.comment?.text || ""
-    ).trim();
+    const isStatusEvent =
+      eventLower.includes(".read") ||
+      eventLower.includes(".delivered") ||
+      eventLower.includes("status");
+
+    const incomingText =
+      asString(msgObj?.text) ||
+      asString(msgObj?.message) ||
+      asString(commentObj?.text) ||
+      asString(data.text) ||
+      asString(data.message) ||
+      "";
+
+    const extConvId =
+      asString(msgObj?.conversationId) ||
+      asString(convObj?.id) ||
+      asString(data.conversationId);
 
     let flowResult: { matchedFlowId: string | null; actionsExecuted: number } = {
       matchedFlowId: null,
       actionsExecuted: 0,
     };
 
-    if (!isOutgoing && (incomingText || data?.conversationId)) {
-      const participantId = String(
-        data?.senderId ||
-          data?.participantId ||
-          data?.from?.id ||
-          data?.authorId ||
-          `ext-${Date.now()}`
-      );
-      const handleRaw = String(
-        data?.senderUsername ||
-          data?.participantUsername ||
-          data?.from?.username ||
-          participantId
-      );
+    if (!isOutgoing && !isStatusEvent && (incomingText || extConvId)) {
+      const participantId =
+        asString(senderObj?.id) ||
+        asString(convObj?.participantId) ||
+        asString(data.senderId) ||
+        asString(data.participantId) ||
+        asString(data.authorId) ||
+        `ext-${Date.now()}`;
+
+      const handleRaw =
+        asString(senderObj?.username) ||
+        asString(convObj?.participantUsername) ||
+        asString(data.senderUsername) ||
+        asString(data.participantUsername) ||
+        participantId;
       const handle = handleRaw.startsWith("@") ? handleRaw : `@${handleRaw}`;
-      const name = String(
-        data?.senderName ||
-          data?.participantName ||
-          data?.from?.name ||
-          handleRaw
-      );
+      const name =
+        asString(senderObj?.name) ||
+        asString(convObj?.participantName) ||
+        asString(data.senderName) ||
+        asString(data.participantName) ||
+        handleRaw;
+      const avatarUrl =
+        asString(senderObj?.picture) ||
+        asString(convObj?.participantPicture) ||
+        null;
 
       let contact = await db.orm.public.Contact.where({
         externalId: participantId,
@@ -99,6 +152,7 @@ export async function POST(request: NextRequest) {
         contact = await db.orm.public.Contact.create({
           name,
           handle,
+          avatarUrl,
           channel,
           externalId: participantId,
           status: "lead",
@@ -111,24 +165,34 @@ export async function POST(request: NextRequest) {
       } else {
         contact =
           (await db.orm.public.Contact.where({ id: contact.id }).update({
+            name,
+            handle,
+            ...(avatarUrl ? { avatarUrl } : {}),
             lastInteraction: new Date(),
           })) || contact;
       }
 
-      const extConvId = data?.conversationId ? String(data.conversationId) : null;
       let conv = extConvId
         ? await db.orm.public.Conversation.where({ externalId: extConvId }).first()
         : await db.orm.public.Conversation.where({ contactId: contact.id }).first();
 
-      const eventTimestamp = data?.sentAt || data?.createdAt
-        ? new Date(String(data.sentAt || data.createdAt))
-        : new Date();
+      const rawSentAt =
+        asString(msgObj?.sentAt) ||
+        asString(msgObj?.createdAt) ||
+        asString(data.sentAt) ||
+        asString(data.createdAt) ||
+        asString(event.timestamp);
+      const eventTimestamp = rawSentAt ? new Date(rawSentAt) : new Date();
+      const accountId =
+        asString(accountObj?.id) ||
+        asString(accountObj?.accountId) ||
+        asString(data.accountId);
 
       if (!conv) {
         conv = await db.orm.public.Conversation.create({
           contactId: contact.id,
           externalId: extConvId,
-          accountId: data?.accountId ? String(data.accountId) : null,
+          accountId,
           channel,
           unreadCount: 1,
           automationPaused: false,
@@ -145,10 +209,18 @@ export async function POST(request: NextRequest) {
           })) || conv;
       }
 
-      const extMsgId = data?.id || data?.messageId ? String(data.id || data.messageId) : null;
+      const extMsgId =
+        asString(msgObj?.id) ||
+        asString(data.messageId) ||
+        (!msgObj ? asString(data.id) : null);
       const existingMsg = extMsgId
         ? await db.orm.public.Message.where({ externalId: extMsgId }).first()
         : null;
+
+      const storyReplyData =
+        metadataObj?.storyReply ?? msgObj?.storyReply ?? data.storyReply;
+      const storyMentionData =
+        metadataObj?.storyMention ?? msgObj?.storyMention ?? data.storyMention;
 
       if (!existingMsg && incomingText) {
         await db.orm.public.Message.create({
@@ -160,23 +232,24 @@ export async function POST(request: NextRequest) {
           sentAt: eventTimestamp,
           metadataJson: JSON.stringify({
             sentAt: eventTimestamp.toISOString(),
-            storyReply: data?.storyReply,
+            storyReply: storyReplyData,
           }),
         });
       }
 
-      const eventLower = eventType.toLowerCase();
       const isLiveComment =
         eventLower.includes("live_comment") ||
         (eventLower.includes("live") && eventLower.includes("comment"));
-      const isComment = !isLiveComment && eventLower.includes("comment");
+      const isComment =
+        !isLiveComment &&
+        (eventLower.includes("comment") || Boolean(commentObj));
       const isStoryMention =
         eventLower.includes("story_mention") ||
         eventLower.includes("mention") ||
-        Boolean(data?.storyMention);
+        Boolean(storyMentionData);
       const isStoryReply =
         !isStoryMention &&
-        (Boolean(data?.storyReply) ||
+        (Boolean(storyReplyData) ||
           eventLower.includes("story_reply") ||
           eventLower.includes("story"));
       const triggerType =
@@ -194,6 +267,9 @@ export async function POST(request: NextRequest) {
           ? "ig_story_reply"
           : "ig_dm";
 
+      const commentId =
+        asString(data.commentId) || asString(commentObj?.id) || undefined;
+
       flowResult = await runMatchingAutomationFlows({
         channel,
         triggerType,
@@ -201,7 +277,7 @@ export async function POST(request: NextRequest) {
         conversationId: conv.id,
         externalConversationId: extConvId,
         contactId: contact.id,
-        commentId: data?.commentId ? String(data.commentId) : undefined,
+        commentId,
       });
     }
 
