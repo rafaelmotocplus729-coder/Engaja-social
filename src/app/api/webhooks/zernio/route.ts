@@ -188,10 +188,34 @@ export async function POST(request: NextRequest) {
         asString(accountObj?.accountId) ||
         asString(data.accountId);
 
+      const attachments = Array.isArray(msgObj?.attachments)
+        ? (msgObj.attachments as Array<Record<string, unknown>>)
+        : Array.isArray(data.attachments)
+        ? (data.attachments as Array<Record<string, unknown>>)
+        : [];
+      const storyMentionAttachment = attachments.find((att) => {
+        const orig = asString(att?.originalType)?.toLowerCase();
+        const type = asString(att?.type)?.toLowerCase();
+        return orig === "story_mention" || type === "story_mention";
+      });
+      const hasStoryMentionAttachment = Boolean(storyMentionAttachment);
+
       const storyReplyData =
         metadataObj?.storyReply ?? msgObj?.storyReply ?? data.storyReply;
+      const storyMentionFlag =
+        metadataObj?.isStoryMention === true ||
+        msgObj?.isStoryMention === true ||
+        data.isStoryMention === true;
       const storyMentionData =
-        metadataObj?.storyMention ?? msgObj?.storyMention ?? data.storyMention;
+        metadataObj?.storyMention ??
+        msgObj?.storyMention ??
+        data.storyMention ??
+        (storyMentionFlag || hasStoryMentionAttachment
+          ? {
+              isStoryMention: true,
+              url: asString(storyMentionAttachment?.url) || undefined,
+            }
+          : undefined);
 
       const isLiveComment =
         eventLower.includes("live_comment") ||
@@ -202,6 +226,8 @@ export async function POST(request: NextRequest) {
       const isStoryMention =
         eventLower.includes("story_mention") ||
         eventLower.includes("mention") ||
+        storyMentionFlag ||
+        hasStoryMentionAttachment ||
         Boolean(storyMentionData);
       const isStoryReply =
         !isStoryMention &&
@@ -219,6 +245,13 @@ export async function POST(request: NextRequest) {
         ? "story_reply"
         : "dm";
       const opens24hWindow = !isComment && !isLiveComment;
+      const displayText =
+        incomingText ||
+        (isStoryMention
+          ? "[Menção no Story]"
+          : isStoryReply
+          ? "[Resposta ao Story]"
+          : "");
 
       if (!conv) {
         conv = await db.orm.public.Conversation.create({
@@ -229,7 +262,7 @@ export async function POST(request: NextRequest) {
           unreadCount: 1,
           automationPaused: false,
           window24hOpen: opens24hWindow,
-          lastMessagePreview: incomingText || "[Nova mensagem]",
+          lastMessagePreview: displayText || "[Nova mensagem]",
           lastMessageAt: eventTimestamp,
         });
       } else {
@@ -237,7 +270,7 @@ export async function POST(request: NextRequest) {
           (await db.orm.public.Conversation.where({ id: conv.id }).update({
             unreadCount: conv.unreadCount + 1,
             ...(opens24hWindow ? { window24hOpen: true } : {}),
-            lastMessagePreview: incomingText || conv.lastMessagePreview,
+            lastMessagePreview: displayText || conv.lastMessagePreview,
             lastMessageAt: eventTimestamp,
           })) || conv;
       }
@@ -250,19 +283,20 @@ export async function POST(request: NextRequest) {
         ? await db.orm.public.Message.where({ externalId: extMsgId }).first()
         : null;
 
-      if (!existingMsg && incomingText) {
+      if (!existingMsg && (incomingText || isStoryMention || attachments.length > 0)) {
         await db.orm.public.Message.create({
           conversationId: conv.id,
           externalId: extMsgId,
           sender: "contact",
-          content: incomingText,
-          type: "text",
+          content: displayText || "[Anexo]",
+          type: isStoryMention ? "text" : attachments.length > 0 ? "image" : "text",
           sentAt: eventTimestamp,
           metadataJson: JSON.stringify({
             sentAt: eventTimestamp.toISOString(),
             sourceType,
             storyReply: storyReplyData,
             storyMention: storyMentionData,
+            attachments: attachments.length > 0 ? attachments : undefined,
           }),
         });
       }

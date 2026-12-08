@@ -41,6 +41,7 @@ interface ZernioMessage {
     storyId?: string;
     storyUrl?: string;
   };
+  isStoryMention?: boolean;
 }
 
 function normalizePlatform(platform?: string): "instagram" | "whatsapp" | "messenger" {
@@ -92,20 +93,34 @@ export async function syncZernioMessagesForConversation(
     }
 
     const hasAttachments = Array.isArray(m.attachments) && m.attachments.length > 0;
+    const isStoryMention =
+      Boolean(m.isStoryMention) ||
+      (Array.isArray(m.attachments) &&
+        m.attachments.some(
+          (a) => a?.originalType === "story_mention" || a?.type === "story_mention"
+        ));
     const content =
       m.message?.trim() ||
-      (m.storyReply ? "[Resposta ao Story]" : hasAttachments ? "Você enviou um anexo" : "[Mensagem]");
+      (isStoryMention
+        ? "[Menção no Story]"
+        : m.storyReply
+        ? "[Resposta ao Story]"
+        : hasAttachments
+        ? "Você enviou um anexo"
+        : "[Mensagem]");
 
     await db.orm.public.Message.create({
       conversationId: localConversationId,
       externalId: m.id,
       sender: m.direction === "outgoing" ? "agent" : "contact",
       content,
-      type: hasAttachments ? "image" : "text",
+      type: !isStoryMention && hasAttachments ? "image" : "text",
       sentAt,
       metadataJson: JSON.stringify({
         sentAt: m.sentAt || m.createdAt,
+        sourceType: isStoryMention ? "story_mention" : m.storyReply ? "story_reply" : undefined,
         storyReply: m.storyReply,
+        storyMention: isStoryMention ? { isStoryMention: true } : undefined,
         attachments: m.attachments,
       }),
     });
