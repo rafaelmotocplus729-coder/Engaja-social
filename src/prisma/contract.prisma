@@ -1,0 +1,82 @@
+// use prisma-8
+
+model ChannelAccount {
+  id            String   @id @onCreate(cuid(2))
+  channel       String   // "instagram" | "whatsapp" | "messenger"
+  accountName   String
+  accountId     String   @unique
+  accessToken   String?
+  webhookActive Boolean  @default(false)
+  createdAt     DateTime @default(now()) @onCreate(now())
+  updatedAt     temporal.UpdatedAt
+}
+
+model Contact {
+  id               String         @id @onCreate(cuid(2))
+  name             String
+  handle           String
+  phone            String?
+  email            String?
+  channel          String         // "instagram" | "whatsapp" | "messenger"
+  externalId       String?        @unique
+  status           String         @default("lead") // "lead" | "qualified" | "customer"
+  tags             String[]
+  customFieldsJson String         @default("{}")
+  automationPaused Boolean        @default(false)
+  leadScore        Int            @default(0)
+  notes            String?
+  lastInteraction  DateTime       @default(now())
+  conversations    Conversation[]
+  createdAt        DateTime       @default(now()) @onCreate(now())
+  updatedAt        temporal.UpdatedAt
+}
+
+model Conversation {
+  id               String    @id @onCreate(cuid(2))
+  contact          Contact   @relation(fields: [contactId], references: [id])
+  contactId        String
+  channel          String
+  unreadCount      Int       @default(0)
+  automationPaused Boolean   @default(false)
+  window24hOpen    Boolean   @default(true)
+  messages         Message[]
+  createdAt        DateTime  @default(now()) @onCreate(now())
+  updatedAt        temporal.UpdatedAt
+}
+
+model Message {
+  id             String       @id @onCreate(cuid(2))
+  conversation   Conversation @relation(fields: [conversationId], references: [id])
+  conversationId String
+  sender         String       // "contact" | "bot" | "agent"
+  content        String
+  type           String       @default("text")
+  metadataJson   String       @default("{}")
+  createdAt      DateTime     @default(now()) @onCreate(now())
+}
+
+model AutomationFlow {
+  id            String   @id @onCreate(cuid(2))
+  name          String
+  description   String?
+  channel       String   // "instagram" | "whatsapp" | "messenger" | "multichannel"
+  triggerType   String
+  keywords      String[]
+  active        Boolean  @default(false)
+  executions    Int      @default(0)
+  linkClicks    Int      @default(0)
+  leadsCaptured Int      @default(0)
+  nodesJson     String   @default("[]")
+  edgesJson     String   @default("[]")
+  createdAt     DateTime @default(now()) @onCreate(now())
+  updatedAt     temporal.UpdatedAt
+}
+
+model WebhookLog {
+  id          String   @id @onCreate(cuid(2))
+  channel     String
+  eventType   String
+  payloadJson String
+  processed   Boolean  @default(false)
+  createdAt   DateTime @default(now()) @onCreate(now())
+}
