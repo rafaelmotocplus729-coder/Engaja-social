@@ -9,8 +9,9 @@ import { safeJsonParse } from "@/lib/db-serializers";
 export const META_WINDOW_HOURS = 24;
 export const SAFE_WINDOW_HOURS = 23;
 export const SAFE_WINDOW_MS = SAFE_WINDOW_HOURS * 60 * 60 * 1000;
-export const MAX_BROADCAST_RECIPIENTS_PER_RUN = 50;
-export const BROADCAST_SEND_DELAY_MS = 650;
+export const MAX_BROADCAST_RECIPIENTS_PER_RUN = 15;
+export const BROADCAST_SEND_DELAY_MS = 1000;
+export const MAX_BROADCAST_EXECUTION_MS = 38_000;
 
 export type IneligibilityReason =
   | "no_conversation"

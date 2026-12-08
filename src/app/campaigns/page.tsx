@@ -142,7 +142,7 @@ const SOURCE_LABELS: Record<string, string> = {
   live_comment: "Comentário em Live",
 };
 
-const BROADCAST_DELAY_MS = 650;
+const BROADCAST_DELAY_MS = 1000;
 const META_BUTTON_LABEL_LIMIT = 20;
 
 interface UrlValidationResult {
@@ -256,6 +256,7 @@ export default function CampaignsPage() {
 
   const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
   const [sending, setSending] = useState<boolean>(false);
+  const [sendingProgress, setSendingProgress] = useState<string>("");
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
     text: string;
@@ -404,7 +405,7 @@ export default function CampaignsPage() {
   }, [renderedPreviewText, usesTextLink, urlValidation]);
 
   const eligibleCount = preview?.eligibleCount ?? 0;
-  const maxPerRun = preview?.maxPerRun ?? 50;
+  const maxPerRun = preview?.maxPerRun ?? 15;
   const batchCount = Math.min(eligibleCount, maxPerRun);
   const estimatedSeconds = Math.max(1, Math.round((batchCount * BROADCAST_DELAY_MS) / 1000));
   const hasMultipleBatches = eligibleCount > maxPerRun;
@@ -440,52 +441,131 @@ export default function CampaignsPage() {
     if (!canSubmit) return;
 
     setSending(true);
+    setSendingProgress("Iniciando disparo...");
     setFeedback(null);
+
+    const payloadButtonLabel = usesButton ? trimmedButtonLabel : undefined;
+    const payloadButtonUrl =
+      usesLink && urlValidation.isValid ? urlValidation.normalized : undefined;
+    const resolvedName = campaignName.trim() || "Campanha 24h";
+
+    let totalSent = 0;
+    let totalFailed = 0;
+    let lastSkipped = 0;
+    const attemptedContactIds: string[] = [];
+    let batchNumber = 1;
+    let remaining = eligibleCount;
+
     try {
-      const payloadButtonLabel = usesButton ? trimmedButtonLabel : undefined;
-      const payloadButtonUrl =
-        usesButton && urlValidation.isValid ? urlValidation.normalized : undefined;
+      while (remaining > 0) {
+        setSendingProgress(
+          `Disparando lote ${batchNumber}${totalSent > 0 ? ` (${totalSent} enviadas)` : ""}...`
+        );
 
-      const res = await fetch("/api/campaigns/broadcast", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: campaignName.trim() || "Campanha 24h",
-          message: finalMessagePayload,
-          channel,
-          status,
-          tag,
-          search,
-          cooldownHours,
-          buttonLabel: payloadButtonLabel,
-          buttonUrl: payloadButtonUrl,
-        }),
-      });
+        const res = await fetch("/api/campaigns/broadcast", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: resolvedName,
+            message: finalMessagePayload,
+            channel,
+            status,
+            tag,
+            search,
+            cooldownHours,
+            buttonLabel: payloadButtonLabel,
+            buttonUrl: payloadButtonUrl,
+            linkMode,
+            excludeContactIds: attemptedContactIds,
+          }),
+        });
 
-      const data = await res.json();
-      if (!res.ok) {
-        setFeedback({
-          type: "error",
-          text: data.error || "Não foi possível enviar a campanha.",
-        });
-      } else {
-        setFeedback({
-          type: "success",
-          text: `Campanha "${data.name}" concluída: ${data.sentCount} enviada(s), ${data.skippedCount} bloqueada(s) pela regra da Meta, ${data.failedCount} erro(s).${
-            data.remainingEligibleCount > 0
-              ? ` Ainda restam ${data.remainingEligibleCount} elegíveis para o próximo lote.`
-              : ""
-          }`,
-        });
-        await Promise.all([loadPreview(), loadHistory()]);
+        const rawText = await res.text();
+        let data: {
+          error?: string;
+          name?: string;
+          sentCount?: number;
+          skippedCount?: number;
+          failedCount?: number;
+          remainingEligibleCount?: number;
+          processedContactIds?: string[];
+          rateLimited?: boolean;
+          retryAfterSeconds?: number;
+        } = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = {};
+        }
+
+        if (!res.ok) {
+          if (totalSent > 0) {
+            setFeedback({
+              type: "error",
+              text: `${totalSent} enviada(s) antes da falha no lote ${batchNumber}: ${
+                data.error || `Erro HTTP ${res.status}`
+              }`,
+            });
+            await Promise.all([loadPreview(), loadHistory()]);
+          } else {
+            setFeedback({
+              type: "error",
+              text:
+                data.error ||
+                (res.status === 504
+                  ? "Tempo limite excedido no servidor ao disparar campanha."
+                  : `Não foi possível enviar a campanha (HTTP ${res.status}).`),
+            });
+          }
+          return;
+        }
+
+        totalSent += data.sentCount ?? 0;
+        totalFailed += data.failedCount ?? 0;
+        lastSkipped = data.skippedCount ?? lastSkipped;
+        if (Array.isArray(data.processedContactIds)) {
+          for (const id of data.processedContactIds) {
+            if (!attemptedContactIds.includes(id)) {
+              attemptedContactIds.push(id);
+            }
+          }
+        }
+
+        remaining = data.remainingEligibleCount ?? 0;
+        if (remaining <= 0) {
+          break;
+        }
+
+        if (data.rateLimited) {
+          const waitSeconds = Math.min(Math.max(data.retryAfterSeconds ?? 15, 5), 65);
+          setSendingProgress(
+            `Limite da Zernio atingido (${totalSent} enviadas). Aguardando ${waitSeconds}s para continuar...`
+          );
+          await new Promise((resolve) => setTimeout(resolve, waitSeconds * 1000));
+        } else {
+          await new Promise((resolve) => setTimeout(resolve, 800));
+        }
+
+        batchNumber++;
       }
-    } catch {
+
+      setFeedback({
+        type: "success",
+        text: `Campanha "${resolvedName}" concluída: ${totalSent} enviada(s), ${lastSkipped} bloqueada(s) pela regra da Meta, ${totalFailed} erro(s).`,
+      });
+      await Promise.all([loadPreview(), loadHistory()]);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "falha de conexão";
       setFeedback({
         type: "error",
-        text: "Erro de rede ao disparar campanha.",
+        text:
+          totalSent > 0
+            ? `Erro de rede após ${totalSent} envio(s) (${detail}). Recarregue para verificar o histórico.`
+            : `Erro de rede ao disparar campanha (${detail}).`,
       });
     } finally {
       setSending(false);
+      setSendingProgress("");
       setConfirmOpen(false);
     }
   };
@@ -1212,7 +1292,7 @@ export default function CampaignsPage() {
                 className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
               >
                 <Send className="h-3.5 w-3.5" />
-                {sending ? "Disparando lote..." : "Confirmar e Disparar"}
+                {sending ? sendingProgress || "Disparando lote..." : "Confirmar e Disparar"}
               </button>
             </div>
           </div>

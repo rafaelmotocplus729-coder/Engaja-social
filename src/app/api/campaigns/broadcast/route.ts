@@ -5,9 +5,31 @@ import { evaluateCampaignAudience } from "@/lib/campaign-service";
 import { isZernioConfigured, sendZernioMessage } from "@/lib/zernio";
 import {
   BROADCAST_SEND_DELAY_MS,
+  MAX_BROADCAST_EXECUTION_MS,
   MAX_BROADCAST_RECIPIENTS_PER_RUN,
   SAFE_WINDOW_MS,
 } from "@/lib/meta-compliance";
+
+function extractZernioErrorInfo(err: unknown): {
+  isRateLimit: boolean;
+  retryAfterSeconds: number;
+  isNotThreadOwner: boolean;
+  message: string;
+} {
+  const message = err instanceof Error ? err.message : String(err ?? "Falha ao enviar via Zernio");
+  const isRateLimit =
+    /\(429\)/.test(message) || /rate_limited|rate_limit_error/i.test(message);
+  let retryAfterSeconds = 30;
+  if (isRateLimit) {
+    const match = message.match(/"retryAfterSeconds"\s*:\s*(\d+)/i);
+    if (match) {
+      retryAfterSeconds = Math.max(1, Math.min(Number(match[1]), 60));
+    }
+  }
+  const isNotThreadOwner =
+    /\(409\)/.test(message) || /not_thread_owner|2534037/i.test(message);
+  return { isRateLimit, retryAfterSeconds, isNotThreadOwner, message };
+}
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -76,6 +98,7 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   try {
     if (!isZernioConfigured()) {
       return NextResponse.json(
@@ -95,6 +118,7 @@ export async function POST(request: NextRequest) {
       tag?: string;
       search?: string;
       contactIds?: string[];
+      excludeContactIds?: string[];
       cooldownHours?: number;
       buttonLabel?: string;
       buttonUrl?: string;
@@ -159,6 +183,7 @@ export async function POST(request: NextRequest) {
       tag: body.tag,
       search: body.search,
       contactIds: body.contactIds,
+      excludeContactIds: body.excludeContactIds,
       cooldownHours:
         typeof body.cooldownHours === "number" ? body.cooldownHours : 12,
     });
@@ -176,9 +201,9 @@ export async function POST(request: NextRequest) {
     }
 
     const batch = eligibleAll.slice(0, MAX_BROADCAST_RECIPIENTS_PER_RUN);
-    const remainingEligibleCount = Math.max(0, eligibleAll.length - batch.length);
 
     const sentContactIds: string[] = [];
+    const processedContactIds: string[] = [];
     const results: Array<{
       contactId: string;
       contactHandle: string;
@@ -189,8 +214,17 @@ export async function POST(request: NextRequest) {
     let sentCount = 0;
     let skippedCount = evaluation.ineligibleCount;
     let failedCount = 0;
+    let processedInBatch = 0;
+    let rateLimited = false;
+    let retryAfterSeconds = 0;
+    let stoppedReason: "completed" | "time_budget" | "rate_limited" = "completed";
 
     for (let i = 0; i < batch.length; i++) {
+      if (i > 0 && Date.now() - startedAt >= MAX_BROADCAST_EXECUTION_MS) {
+        stoppedReason = "time_budget";
+        break;
+      }
+
       const recipient = batch[i];
 
       // Live re-verification right before calling Zernio API (strict Meta 23h cutoff)
@@ -207,6 +241,8 @@ export async function POST(request: NextRequest) {
         elapsedNow >= SAFE_WINDOW_MS
       ) {
         skippedCount++;
+        processedInBatch++;
+        processedContactIds.push(recipient.contactId);
         results.push({
           contactId: recipient.contactId,
           contactHandle: recipient.contactHandle,
@@ -261,6 +297,21 @@ export async function POST(request: NextRequest) {
             ...(buttonsPayload ? { buttons: buttonsPayload } : {}),
           });
         } catch (buttonErr) {
+          const info = extractZernioErrorInfo(buttonErr);
+          if (info.isRateLimit) {
+            rateLimited = true;
+            retryAfterSeconds = info.retryAfterSeconds;
+            stoppedReason = "rate_limited";
+            console.warn(
+              `[Broadcast] Zernio rate limit hit at ${recipient.contactHandle}, pausing batch (retryAfter=${info.retryAfterSeconds}s)`
+            );
+            break;
+          }
+          if (info.isNotThreadOwner) {
+            throw new Error(
+              "Conversa controlada por outro app na Meta (roteamento de conversa)."
+            );
+          }
           if (!buttonsPayload) {
             throw buttonErr;
           }
@@ -271,10 +322,24 @@ export async function POST(request: NextRequest) {
           const fallbackMessage = personalizedText.includes(buttonTargetUrl)
             ? personalizedText
             : `${personalizedText}\n\n${buttonTitle}: ${trackedUrl}`;
-          zRes = await sendZernioMessage({
-            conversationId: recipient.externalConversationId,
-            message: fallbackMessage,
-          });
+          try {
+            zRes = await sendZernioMessage({
+              conversationId: recipient.externalConversationId,
+              message: fallbackMessage,
+            });
+          } catch (fallbackErr) {
+            const fbInfo = extractZernioErrorInfo(fallbackErr);
+            if (fbInfo.isRateLimit) {
+              rateLimited = true;
+              retryAfterSeconds = fbInfo.retryAfterSeconds;
+              stoppedReason = "rate_limited";
+              console.warn(
+                `[Broadcast] Zernio rate limit hit on fallback at ${recipient.contactHandle}, pausing batch (retryAfter=${fbInfo.retryAfterSeconds}s)`
+              );
+              break;
+            }
+            throw fallbackErr;
+          }
           sentWithButtons = false;
           persistedContent = fallbackMessage;
         }
@@ -308,7 +373,9 @@ export async function POST(request: NextRequest) {
         });
 
         sentCount++;
+        processedInBatch++;
         sentContactIds.push(recipient.contactId);
+        processedContactIds.push(recipient.contactId);
         results.push({
           contactId: recipient.contactId,
           contactHandle: recipient.contactHandle,
@@ -317,6 +384,8 @@ export async function POST(request: NextRequest) {
         });
       } catch (err) {
         failedCount++;
+        processedInBatch++;
+        processedContactIds.push(recipient.contactId);
         results.push({
           contactId: recipient.contactId,
           contactHandle: recipient.contactHandle,
@@ -331,32 +400,38 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const remainingEligibleCount = Math.max(0, eligibleAll.length - processedInBatch);
+
     const logChannel =
       body.channel && body.channel !== "all" ? body.channel : "instagram";
 
-    const logEntry = await db.orm.public.WebhookLog.create({
-      channel: logChannel,
-      eventType: "campaign_broadcast",
-      payloadJson: JSON.stringify({
-        name: campaignName,
-        messagePreview: messageTemplate.slice(0, 140),
-        totalMatched: evaluation.totalMatched,
-        eligibleCount: eligibleAll.length,
-        sentCount,
-        skippedCount,
-        failedCount,
-        remainingEligibleCount,
-        sentContactIds,
-        linkUrl: buttonTargetUrl || null,
-        linkMode,
-        results,
-        executedAt: new Date().toISOString(),
-      }),
-      processed: true,
-    });
+    const logEntry =
+      results.length > 0
+        ? await db.orm.public.WebhookLog.create({
+            channel: logChannel,
+            eventType: "campaign_broadcast",
+            payloadJson: JSON.stringify({
+              name: campaignName,
+              messagePreview: messageTemplate.slice(0, 140),
+              totalMatched: evaluation.totalMatched,
+              eligibleCount: eligibleAll.length,
+              sentCount,
+              skippedCount,
+              failedCount,
+              remainingEligibleCount,
+              sentContactIds,
+              linkUrl: buttonTargetUrl || null,
+              linkMode,
+              results,
+              stoppedReason,
+              executedAt: new Date().toISOString(),
+            }),
+            processed: true,
+          })
+        : null;
 
     return NextResponse.json({
-      campaignId: logEntry.id,
+      campaignId: logEntry?.id ?? null,
       name: campaignName,
       totalMatched: evaluation.totalMatched,
       eligibleCount: eligibleAll.length,
@@ -364,6 +439,11 @@ export async function POST(request: NextRequest) {
       skippedCount,
       failedCount,
       remainingEligibleCount,
+      sentContactIds,
+      processedContactIds,
+      rateLimited,
+      retryAfterSeconds,
+      stoppedReason,
       results,
     });
   } catch (err) {

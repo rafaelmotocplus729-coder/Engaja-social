@@ -13,6 +13,7 @@ export interface CampaignAudienceFilter {
   tag?: string;
   search?: string;
   contactIds?: string[];
+  excludeContactIds?: string[];
   cooldownHours?: number;
 }
 
@@ -82,9 +83,14 @@ export async function evaluateCampaignAudience(
     Array.isArray(filter.contactIds) && filter.contactIds.length > 0
       ? new Set(filter.contactIds)
       : null;
+  const excludeSet =
+    Array.isArray(filter.excludeContactIds) && filter.excludeContactIds.length > 0
+      ? new Set(filter.excludeContactIds)
+      : null;
 
   const matchedContacts = allContacts.filter((c) => {
     if (idSet && !idSet.has(c.id)) return false;
+    if (excludeSet && excludeSet.has(c.id)) return false;
     if (channelFilter && c.channel !== channelFilter) return false;
     if (statusFilter && c.status !== statusFilter) return false;
     if (tagFilter && !c.tags.some((t) => t.toLowerCase() === tagFilter)) return false;
