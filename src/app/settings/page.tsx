@@ -115,14 +115,38 @@ export default function SettingsPage() {
       </div>
 
       {/* Webhook Config */}
+      <div className="rounded-2xl border border-indigo-500/25 bg-gradient-to-br from-indigo-950/30 via-[#111114] to-[#111114] p-5">
+        <div className="flex items-center justify-between">
+          <div>
+            <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+              Recomendado · Sem App Review da Meta
+            </span>
+            <h2 className="mt-2 text-sm font-semibold text-white">
+              Webhook Unificado Zernio (Instagram + WhatsApp + Messenger)
+            </h2>
+          </div>
+        </div>
+        <p className="mt-1 text-xs text-zinc-400">
+          No painel do <span className="text-zinc-200">Zernio</span>, cadastre a
+          URL abaixo para receber mensagens e comentários em tempo real e
+          configure <code className="text-zinc-200">ZERNIO_API_KEY</code> na
+          Vercel.
+        </p>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <code className="flex-1 rounded-xl border border-white/[0.08] bg-black/50 px-3.5 py-2.5 font-mono text-xs text-emerald-300">
+            {webhookUrl.replace("/api/webhooks/meta", "/api/webhooks/zernio")}
+          </code>
+        </div>
+      </div>
+
       <div className="rounded-2xl border border-white/[0.08] bg-[#111114] p-5">
         <h2 className="text-sm font-semibold text-white">
-          Configuração do Webhook Unificado (Meta)
+          Webhook Direto Meta for Developers (Opcional)
         </h2>
         <p className="mt-1 text-xs text-zinc-400">
-          Cole esta URL no painel do seu App em{" "}
-          <span className="text-zinc-200">developers.facebook.com</span> para
-          receber eventos de Instagram, WhatsApp e Messenger.
+          Use esta URL caso opte por configurar um App próprio em{" "}
+          <span className="text-zinc-200">developers.facebook.com</span>.
         </p>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
