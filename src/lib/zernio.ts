@@ -1,5 +1,5 @@
 const ZERNIO_BASE_URL =
-  process.env.ZERNIO_API_URL || "https://zernio.com/api/v2";
+  process.env.ZERNIO_API_URL || "https://api.zernio.com/v2";
 
 function getZernioHeaders() {
   const apiKey = process.env.ZERNIO_API_KEY;
