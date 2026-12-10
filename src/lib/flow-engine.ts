@@ -1111,6 +1111,11 @@ export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
     }
 
     // 3. Keyword match mode ("any" | "contains" | "exact" | "starts_with")
+    // Story mentions on Instagram arrive without text, so always match regardless of leftover keywords
+    if (flow.triggerType === "ig_story_mention" && input.triggerType === "ig_story_mention") {
+      return true;
+    }
+
     const matchMode = tData?.matchMode || "contains";
     if (matchMode === "any") return true;
 

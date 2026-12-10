@@ -936,6 +936,9 @@ function FlowBuilderBody({
                             nextTrigger;
                           updateSelectedNodeData({
                             triggerType: nextTrigger,
+                            ...(nextTrigger === "ig_story_mention"
+                              ? { matchMode: "any", keywords: [] }
+                              : {}),
                             ...(selectedNode.data.label?.startsWith("Gatilho:")
                               ? { label: `Gatilho: ${nextLabel}` }
                               : {}),
@@ -1049,47 +1052,56 @@ function FlowBuilderBody({
                       </div>
                     )}
 
-                    <div>
-                      <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
-                        Regra das palavras-chave
-                      </label>
-                      <select
-                        value={matchMode}
-                        onChange={(e) =>
-                          updateSelectedNodeData({
-                            matchMode: e.target.value as KeywordMatchMode,
-                          })
-                        }
-                        className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
-                      >
-                        <option value="contains">Contém a palavra-chave</option>
-                        <option value="exact">Mensagem exata</option>
-                        <option value="starts_with">Começa com a palavra</option>
-                        <option value="any">Qualquer mensagem / comentário</option>
-                      </select>
-                    </div>
-
-                    {matchMode !== "any" && (
-                      <div>
-                        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
-                          Palavras-chave (separadas por vírgula)
-                        </label>
-                        <input
-                          key={`${selectedNode.id}-keywords`}
-                          type="text"
-                          defaultValue={(selectedNode.data.keywords || []).join(", ")}
-                          onChange={(e) =>
-                            updateSelectedNodeData({
-                              keywords: e.target.value
-                                .split(",")
-                                .map((s) => s.trim())
-                                .filter(Boolean),
-                            })
-                          }
-                          placeholder="EU QUERO, LINK, PREÇO"
-                          className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
-                        />
+                    {currentTrigger === "ig_story_mention" ? (
+                      <div className="rounded-lg border border-amber-200/80 bg-amber-50/70 p-2.5 text-[11px] text-amber-900 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-200">
+                        Menções nos Stories não possuem texto — este fluxo dispara
+                        automaticamente sempre que alguém mencionar seu @ nos Stories.
                       </div>
+                    ) : (
+                      <>
+                        <div>
+                          <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                            Regra das palavras-chave
+                          </label>
+                          <select
+                            value={matchMode}
+                            onChange={(e) =>
+                              updateSelectedNodeData({
+                                matchMode: e.target.value as KeywordMatchMode,
+                              })
+                            }
+                            className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                          >
+                            <option value="contains">Contém a palavra-chave</option>
+                            <option value="exact">Mensagem exata</option>
+                            <option value="starts_with">Começa com a palavra</option>
+                            <option value="any">Qualquer mensagem / comentário</option>
+                          </select>
+                        </div>
+
+                        {matchMode !== "any" && (
+                          <div>
+                            <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                              Palavras-chave (separadas por vírgula)
+                            </label>
+                            <input
+                              key={`${selectedNode.id}-keywords`}
+                              type="text"
+                              defaultValue={(selectedNode.data.keywords || []).join(", ")}
+                              onChange={(e) =>
+                                updateSelectedNodeData({
+                                  keywords: e.target.value
+                                    .split(",")
+                                    .map((s) => s.trim())
+                                    .filter(Boolean),
+                                })
+                              }
+                              placeholder="EU QUERO, LINK, PREÇO"
+                              className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                            />
+                          </div>
+                        )}
+                      </>
                     )}
 
                     <div>
