@@ -71,19 +71,32 @@ export async function sendZernioMessage(payload: {
   quickReplies?: Array<Record<string, unknown>>;
   template?: Record<string, unknown>;
 }) {
-  const res = await fetch(`${ZERNIO_BASE_URL}/messages`, {
-    method: "POST",
-    headers: {
-      ...getZernioHeaders(),
-      "Idempotency-Key": crypto.randomUUID(),
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
+  const idempotencyKey = crypto.randomUUID();
+  const maxAttempts = 3;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const res = await fetch(`${ZERNIO_BASE_URL}/messages`, {
+      method: "POST",
+      headers: {
+        ...getZernioHeaders(),
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.ok) {
+      return res.json();
+    }
+
     const errText = await res.text();
+    if (res.status === 429 && attempt < maxAttempts) {
+      const retryAfterSec = Number(res.headers.get("retry-after")) || attempt * 2;
+      await new Promise((r) => setTimeout(r, Math.min(retryAfterSec, 10) * 1000));
+      continue;
+    }
+
     throw new Error(`Zernio /messages error (${res.status}): ${errText}`);
   }
-  return res.json();
 }
 
 export async function replyZernioComment(commentId: string, text: string) {

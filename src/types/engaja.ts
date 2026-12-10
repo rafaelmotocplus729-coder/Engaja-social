@@ -84,10 +84,18 @@ export interface FlowNodeData {
   messageText?: string;
   buttons?: { id: string; label: string; action: "reply" | "url"; value: string }[];
   collectField?: "whatsapp" | "email" | "name" | "custom";
+  customFieldKey?: string;
   delayMinutes?: number;
   delaySeconds?: number;
   tagName?: string;
-  conditionField?: "has_tag" | "channel_equals" | "message_contains";
+  conditionField?:
+    | "has_tag"
+    | "not_has_tag"
+    | "channel_equals"
+    | "message_contains"
+    | "has_phone"
+    | "has_email"
+    | "is_follower";
   conditionValue?: string;
   aiPrompt?: string;
   webhookUrl?: string;
@@ -116,6 +124,10 @@ export interface AutomationFlow {
     id: string;
     source: string;
     target: string;
+    sourceHandle?: string | null;
+    targetHandle?: string | null;
+    label?: string;
+    style?: Record<string, string | number>;
     animated?: boolean;
   }[];
 }

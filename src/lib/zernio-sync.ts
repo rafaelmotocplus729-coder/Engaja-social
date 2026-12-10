@@ -44,6 +44,16 @@ interface ZernioMessage {
   isStoryMention?: boolean;
 }
 
+function isSupportedMessagingPlatform(platform?: string): boolean {
+  const p = (platform || "instagram").toLowerCase();
+  return (
+    p.includes("instagram") ||
+    p.includes("whatsapp") ||
+    p.includes("facebook") ||
+    p.includes("messenger")
+  );
+}
+
 function normalizePlatform(platform?: string): "instagram" | "whatsapp" | "messenger" {
   const p = (platform || "instagram").toLowerCase();
   if (p.includes("whatsapp")) return "whatsapp";
@@ -152,7 +162,7 @@ export async function syncZernioConversationsToNeon(limit = 30): Promise<{
     : [];
 
   for (const acc of accounts) {
-    if (!acc.id) continue;
+    if (!acc.id || !isSupportedMessagingPlatform(acc.platform)) continue;
     const channel = normalizePlatform(acc.platform);
     const accountName = acc.username ? `@${acc.username.replace(/^@/, "")}` : acc.displayName || acc.id;
     const existingAcc = await db.orm.public.ChannelAccount.where({ accountId: acc.id }).first();
@@ -190,7 +200,7 @@ export async function syncZernioConversationsToNeon(limit = 30): Promise<{
   const syncedConvs: { localId: string; externalId: string; updatedTimeMs: number }[] = [];
 
   for (const zConv of rawConvs) {
-    if (!zConv.id) continue;
+    if (!zConv.id || !isSupportedMessagingPlatform(zConv.platform)) continue;
     const channel = normalizePlatform(zConv.platform);
     const participantExtId = String(zConv.participantId || zConv.id);
     const handle = zConv.participantUsername
@@ -203,11 +213,29 @@ export async function syncZernioConversationsToNeon(limit = 30): Promise<{
 
     let contact = await db.orm.public.Contact.where({ externalId: participantExtId }).first();
     if (contact) {
+      let nextCustomFieldsJson = contact.customFieldsJson;
+      if (zConv.instagramProfile) {
+        try {
+          const prevFields = JSON.parse(contact.customFieldsJson || "{}") as Record<string, unknown>;
+          nextCustomFieldsJson = JSON.stringify({
+            ...prevFields,
+            ...(typeof zConv.instagramProfile.followerCount === "number"
+              ? { followerCount: zConv.instagramProfile.followerCount }
+              : {}),
+            ...(typeof zConv.instagramProfile.isFollower === "boolean"
+              ? { isFollower: zConv.instagramProfile.isFollower }
+              : {}),
+          });
+        } catch {
+          // keep existing customFieldsJson
+        }
+      }
       contact =
         (await db.orm.public.Contact.where({ id: contact.id }).update({
           name,
           handle,
           avatarUrl,
+          customFieldsJson: nextCustomFieldsJson,
           lastInteraction,
         })) || contact;
     } else {

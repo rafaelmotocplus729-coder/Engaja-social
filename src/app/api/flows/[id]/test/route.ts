@@ -18,6 +18,13 @@ export async function POST(
       );
     }
 
+    const nodesJson = Array.isArray(body.nodes)
+      ? JSON.stringify(body.nodes)
+      : flow.nodesJson;
+    const edgesJson = Array.isArray(body.edges)
+      ? JSON.stringify(body.edges)
+      : flow.edgesJson;
+
     const messageText =
       typeof body.messageText === "string" && body.messageText.trim()
         ? body.messageText.trim()
@@ -33,13 +40,20 @@ export async function POST(
     const handle = `@${contactName.toLowerCase().replace(/\s+/g, "_")}`;
 
     const result = await executeFlowGraph({
-      flow,
+      flow: {
+        ...flow,
+        nodesJson,
+        edgesJson,
+      },
       channel: flow.channel === "multichannel" ? "instagram" : flow.channel,
       incomingText: messageText,
       contact: {
         name: contactName,
         handle,
         tags: [flow.channel === "multichannel" ? "instagram" : flow.channel],
+        phone: null,
+        email: null,
+        customFields: {},
       },
       options: {
         dryRun,

@@ -11,6 +11,7 @@ interface FlowEdge {
   id: string;
   source: string;
   target: string;
+  sourceHandle?: string | null;
 }
 
 export interface FlowTraceEntry {
@@ -215,6 +216,9 @@ export async function executeFlowGraph(params: {
     name: string;
     handle: string;
     tags: string[];
+    phone?: string | null;
+    email?: string | null;
+    customFields?: Record<string, unknown>;
   };
   options?: ExecuteFlowOptions;
 }): Promise<{
@@ -245,6 +249,8 @@ export async function executeFlowGraph(params: {
 
   let actionsExecuted = 0;
   let capturedLead = false;
+  let awaitingCollectNodeId: string | null = null;
+  let conditionPassedForNode: boolean | null = null;
 
   const triggerNode = nodes.find((n) => n.data?.kind === "trigger") || nodes[0];
   if (!triggerNode) {
@@ -470,15 +476,49 @@ export async function executeFlowGraph(params: {
           }
 
           actionsExecuted++;
-          if (kind === "collect") capturedLead = true;
+          if (kind === "collect" && conversationId && contact.id) {
+            const nextCollectEdges = edges.filter((e) => e.source === current.id);
+            const nextCollectNodeIds = nextCollectEdges
+              .map((e) => e.target)
+              .filter((id) => nodes.some((n) => n.id === id));
+
+            await db.orm.public.WebhookLog.create({
+              channel,
+              eventType: "flow.awaiting_input",
+              payloadJson: JSON.stringify({
+                flowId: flow.id,
+                flowName: flow.name,
+                nodeId: current.id,
+                label,
+                messageText,
+                collectField: data.collectField || "custom",
+                customFieldKey: data.customFieldKey || label || "custom",
+                contactId: contact.id,
+                conversationId,
+                externalConversationId: externalConversationId || null,
+                channel,
+                triggerType: resolvedTriggerType,
+                nextNodeIds: nextCollectNodeIds,
+                createdAt: new Date().toISOString(),
+                expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+              }),
+              processed: false,
+            });
+            awaitingCollectNodeId = current.id;
+          } else if (kind === "collect") {
+            capturedLead = true;
+          }
           trace.push({
             nodeId: current.id,
             label,
             kind,
             status: "ok",
-            detail: sentViaZernio
-              ? `Enviado via Zernio e salvo: "${messageText}"`
-              : `Salvo na conversa local: "${messageText}"`,
+            detail:
+              kind === "collect" && awaitingCollectNodeId === current.id
+                ? `Pergunta enviada via ${sentViaZernio ? "Zernio" : "chat local"} — aguardando resposta do contato (${data.collectField || "custom"})`
+                : sentViaZernio
+                ? `Enviado via Zernio e salvo: "${messageText}"`
+                : `Salvo na conversa local: "${messageText}"`,
           });
         }
       }
@@ -637,9 +677,10 @@ export async function executeFlowGraph(params: {
       }
     } else if (kind === "tag") {
       if (data.tagName) {
-        const cleanTag = data.tagName.trim().toLowerCase();
+        const cleanTag = data.tagName.trim().replace(/^#+/, "").toLowerCase();
         if (cleanTag) {
-          if (!dryRun && contact.id && !contact.tags.includes(cleanTag)) {
+          const alreadyHasTag = contact.tags.some((t) => t.toLowerCase() === cleanTag);
+          if (!dryRun && contact.id && !alreadyHasTag) {
             const nextTags = [...contact.tags, cleanTag];
             await db.orm.public.Contact.where({ id: contact.id }).update({
               tags: nextTags,
@@ -668,27 +709,43 @@ export async function executeFlowGraph(params: {
       }
     } else if (kind === "condition") {
       const field = data.conditionField || "has_tag";
-      const val = (data.conditionValue || "").trim().toLowerCase();
+      const val = (data.conditionValue || "").trim().replace(/^#+/, "").toLowerCase();
       let passed = true;
       if (field === "has_tag" && val) {
-        passed = contact.tags.some((t) => t.toLowerCase() === val);
+        passed = contact.tags.some((t) => t.toLowerCase().replace(/^#+/, "") === val);
+      } else if (field === "not_has_tag" && val) {
+        passed = !contact.tags.some((t) => t.toLowerCase().replace(/^#+/, "") === val);
       } else if (field === "channel_equals" && val) {
         passed = channel.toLowerCase() === val;
       } else if (field === "message_contains" && val) {
         passed = incomingText.toLowerCase().includes(val);
+      } else if (field === "has_phone") {
+        passed = Boolean(contact.phone && contact.phone.trim().length > 0) ||
+          Boolean(contact.customFields?.whatsapp);
+      } else if (field === "has_email") {
+        passed = Boolean(contact.email && contact.email.trim().length > 0) ||
+          Boolean(contact.customFields?.email);
+      } else if (field === "is_follower") {
+        passed =
+          contact.customFields?.isFollower === true ||
+          contact.tags.some((t) => t.toLowerCase() === "seguidor");
       }
+
+      conditionPassedForNode = passed;
+      const hasFalseBranch = edges.some(
+        (e) => e.source === current.id && e.sourceHandle === "false"
+      );
       trace.push({
         nodeId: current.id,
         label,
         kind,
-        status: passed ? "ok" : "skipped",
+        status: passed || hasFalseBranch ? "ok" : "skipped",
         detail: passed
-          ? `Condição atendida (${field} = "${val}")`
-          : `Condição não atendida (${field} = "${val}") — fluxo encerrado neste ramo`,
+          ? `Condição atendida (${field}${val ? ` = "${val}"` : ""}) — seguindo ramo Sim`
+          : hasFalseBranch
+          ? `Condição não atendida (${field}${val ? ` = "${val}"` : ""}) — seguindo ramo Não`
+          : `Condição não atendida (${field}${val ? ` = "${val}"` : ""}) — fluxo encerrado neste ramo`,
       });
-      if (!passed) {
-        continue;
-      }
     } else if (kind === "delay") {
       const secs = typeof data.delaySeconds === "number" ? data.delaySeconds : 0;
       const mins = typeof data.delayMinutes === "number" ? data.delayMinutes : 0;
@@ -792,15 +849,29 @@ export async function executeFlowGraph(params: {
       });
     }
 
-    // Enqueue connected next nodes (in live mode, stop only at long delays scheduled asynchronously)
+    // Enqueue connected next nodes (stop at long delays or live collect nodes awaiting reply)
     const delayMsForNode =
       kind === "delay"
         ? (typeof data.delayMinutes === "number" ? data.delayMinutes : 0) * 60_000 +
           (typeof data.delaySeconds === "number" ? data.delaySeconds : 0) * 1000
         : 0;
     const isLongDelay = kind === "delay" && delayMsForNode > 15_000;
-    if (!isLongDelay || dryRun) {
-      const nextEdges = edges.filter((e) => e.source === current.id);
+    const isPausedForCollect = kind === "collect" && awaitingCollectNodeId === current.id;
+
+    if ((!isLongDelay && !isPausedForCollect) || dryRun) {
+      let nextEdges = edges.filter((e) => e.source === current.id);
+      if (kind === "condition" && conditionPassedForNode !== null) {
+        const expectedHandle = conditionPassedForNode ? "true" : "false";
+        nextEdges = nextEdges.filter((e) => {
+          if (e.sourceHandle === "true" || e.sourceHandle === "false") {
+            return e.sourceHandle === expectedHandle;
+          }
+          // Backward compatibility: edges without sourceHandle only run when condition is true
+          return conditionPassedForNode === true;
+        });
+        conditionPassedForNode = null;
+      }
+
       for (const edge of nextEdges) {
         const nextNode = nodes.find((n) => n.id === edge.target);
         if (nextNode && !visited.has(nextNode.id)) {
@@ -862,6 +933,155 @@ export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
 
   if (!conv || !contact || conv.automationPaused || contact.automationPaused) {
     return { matchedFlowId: null, actionsExecuted: 0, trace: [] };
+  }
+
+  let parsedCustomFields: Record<string, unknown> = {};
+  try {
+    parsedCustomFields = JSON.parse(contact.customFieldsJson || "{}") as Record<string, unknown>;
+  } catch {
+    parsedCustomFields = {};
+  }
+
+  // 0. Check if this contact/conversation is awaiting input from a "collect" node
+  if (input.incomingText.trim()) {
+    const pendingCollects = await db.orm.public.WebhookLog.where({
+      eventType: "flow.awaiting_input",
+      processed: false,
+    })
+      .orderBy((l) => l.createdAt.desc())
+      .limit(20)
+      .all();
+
+    const nowMs = Date.now();
+    for (const pending of pendingCollects) {
+      let p: {
+        flowId?: string;
+        nodeId?: string;
+        label?: string;
+        messageText?: string;
+        collectField?: string;
+        customFieldKey?: string;
+        contactId?: string;
+        conversationId?: string;
+        externalConversationId?: string | null;
+        channel?: string;
+        triggerType?: string;
+        nextNodeIds?: string[];
+        expiresAt?: string;
+      };
+      try {
+        p = JSON.parse(pending.payloadJson);
+      } catch {
+        continue;
+      }
+
+      const expMs = p.expiresAt ? new Date(p.expiresAt).getTime() : 0;
+      if (expMs && expMs < nowMs) {
+        await db.orm.public.WebhookLog.where({ id: pending.id }).update({ processed: true });
+        continue;
+      }
+
+      if (p.conversationId !== input.conversationId && p.contactId !== contact.id) {
+        continue;
+      }
+
+      // Mark awaiting input as processed
+      await db.orm.public.WebhookLog.where({ id: pending.id }).update({ processed: true });
+
+      const capturedValue = input.incomingText.trim();
+      const field = p.collectField || "custom";
+      const nextCustom = { ...parsedCustomFields };
+      const updatePatch: {
+        phone?: string;
+        email?: string;
+        name?: string;
+        customFieldsJson?: string;
+      } = {};
+
+      if (field === "whatsapp") {
+        updatePatch.phone = capturedValue;
+        nextCustom.whatsapp = capturedValue;
+      } else if (field === "email") {
+        updatePatch.email = capturedValue;
+        nextCustom.email = capturedValue;
+      } else if (field === "name") {
+        updatePatch.name = capturedValue;
+      } else {
+        const key = (p.customFieldKey || p.label || "custom").trim();
+        nextCustom[key] = capturedValue;
+        const looksLikeWhatsappPrompt =
+          /whatsapp|telefone|celular|fone/i.test(`${p.label || ""} ${p.messageText || ""}`);
+        const digitsCount = capturedValue.replace(/\D/g, "").length;
+        if (looksLikeWhatsappPrompt && digitsCount >= 8 && !contact.phone) {
+          updatePatch.phone = capturedValue;
+          nextCustom.whatsapp = capturedValue;
+        }
+      }
+      updatePatch.customFieldsJson = JSON.stringify(nextCustom);
+      await db.orm.public.Contact.where({ id: contact.id }).update(updatePatch);
+
+      if (p.flowId) {
+        const collectFlow = await db.orm.public.AutomationFlow.where({ id: p.flowId }).first();
+        if (collectFlow) {
+          await db.orm.public.AutomationFlow.where({ id: collectFlow.id }).update({
+            leadsCaptured: collectFlow.leadsCaptured + 1,
+          });
+
+          if (collectFlow.active && Array.isArray(p.nextNodeIds) && p.nextNodeIds.length > 0) {
+            const resumed = await executeFlowGraph({
+              flow: collectFlow,
+              channel: p.channel || input.channel,
+              triggerType: p.triggerType || input.triggerType,
+              incomingText: capturedValue,
+              conversationId: input.conversationId,
+              externalConversationId: input.externalConversationId ?? p.externalConversationId ?? null,
+              contact: {
+                id: contact.id,
+                name: updatePatch.name || contact.name,
+                handle: contact.handle,
+                tags: [...contact.tags],
+                phone: updatePatch.phone ?? contact.phone,
+                email: updatePatch.email ?? contact.email,
+                customFields: nextCustom,
+              },
+              options: {
+                dryRun: false,
+                incrementMetrics: false,
+                startNodeIds: p.nextNodeIds,
+              },
+            });
+            return {
+              matchedFlowId: collectFlow.id,
+              actionsExecuted: 1 + resumed.actionsExecuted,
+              trace: [
+                {
+                  nodeId: p.nodeId || "collect",
+                  label: p.label || "Capturar Dados",
+                  kind: "collect",
+                  status: "ok",
+                  detail: `Dado capturado (${field}): "${capturedValue}"`,
+                },
+                ...resumed.trace,
+              ],
+            };
+          }
+        }
+      }
+
+      return {
+        matchedFlowId: p.flowId || null,
+        actionsExecuted: 1,
+        trace: [
+          {
+            nodeId: p.nodeId || "collect",
+            label: p.label || "Capturar Dados",
+            kind: "collect",
+            status: "ok",
+            detail: `Dado capturado (${field}): "${capturedValue}"`,
+          },
+        ],
+      };
+    }
   }
 
   const activeFlows = await db.orm.public.AutomationFlow.where({ active: true }).all();
@@ -983,6 +1203,9 @@ export async function runMatchingAutomationFlows(input: RunFlowInput): Promise<{
       name: contact.name,
       handle: contact.handle,
       tags: [...contact.tags],
+      phone: contact.phone,
+      email: contact.email,
+      customFields: parsedCustomFields,
     },
     options: { dryRun: false, incrementMetrics: true },
   });
@@ -1053,6 +1276,15 @@ async function executeScheduledStep(
     return false;
   }
 
+  let scheduledCustomFields: Record<string, unknown> = {};
+  if (contact?.customFieldsJson) {
+    try {
+      scheduledCustomFields = JSON.parse(contact.customFieldsJson) as Record<string, unknown>;
+    } catch {
+      scheduledCustomFields = {};
+    }
+  }
+
   await executeFlowGraph({
     flow,
     channel: payload.channel,
@@ -1067,6 +1299,9 @@ async function executeScheduledStep(
       name: contact?.name || "Contato",
       handle: contact?.handle || "@contato",
       tags: contact ? [...contact.tags] : [],
+      phone: contact?.phone ?? null,
+      email: contact?.email ?? null,
+      customFields: scheduledCustomFields,
     },
     options: {
       dryRun: false,

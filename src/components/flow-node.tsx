@@ -81,6 +81,16 @@ const KIND_STYLES: Record<
   },
 };
 
+const CONDITION_LABELS: Record<string, string> = {
+  has_tag: "Possui etiqueta",
+  not_has_tag: "Não possui etiqueta",
+  channel_equals: "Canal é",
+  message_contains: "Mensagem contém",
+  has_phone: "Possui WhatsApp",
+  has_email: "Possui E-mail",
+  is_follower: "É seguidor no IG",
+};
+
 export type EngajaNodeType = Node<FlowNodeData, "engajaNode">;
 
 export function EngajaFlowNode({ id, data, selected }: NodeProps<EngajaNodeType>) {
@@ -173,11 +183,18 @@ export function EngajaFlowNode({ id, data, selected }: NodeProps<EngajaNodeType>
         </p>
       )}
 
-      {data.kind === "delay" && typeof data.delayMinutes === "number" && (
-        <p className="mt-2 text-[11px] text-sky-700 dark:text-sky-300">
-          Aguardar <span className="font-semibold">{data.delayMinutes} min</span>
-        </p>
-      )}
+      {data.kind === "delay" &&
+        ((typeof data.delayMinutes === "number" && data.delayMinutes > 0) ||
+          (typeof data.delaySeconds === "number" && data.delaySeconds > 0)) && (
+          <p className="mt-2 text-[11px] text-sky-700 dark:text-sky-300">
+            Aguardar{" "}
+            <span className="font-semibold">
+              {data.delayMinutes && data.delayMinutes > 0
+                ? `${data.delayMinutes} min`
+                : `${data.delaySeconds}s`}
+            </span>
+          </p>
+        )}
 
       {data.kind === "webhook" && data.webhookUrl && (
         <div className="mt-2 rounded-lg bg-zinc-100 p-2 text-[10px] text-zinc-700 dark:bg-black/30 dark:text-zinc-300">
@@ -198,8 +215,57 @@ export function EngajaFlowNode({ id, data, selected }: NodeProps<EngajaNodeType>
 
       {data.tagName && (
         <p className="mt-2 text-[11px] text-pink-600 dark:text-pink-300">
-          Etiqueta: <span className="font-medium">#{data.tagName}</span>
+          Etiqueta:{" "}
+          <span className="font-medium">
+            #{data.tagName.replace(/^#+/, "")}
+          </span>
         </p>
+      )}
+
+      {data.kind === "condition" && (
+        <div className="mt-2.5 space-y-2">
+          <div className="rounded-lg border border-orange-200/80 bg-orange-50/70 px-2.5 py-1.5 text-[11px] text-orange-900 dark:border-orange-500/20 dark:bg-orange-500/10 dark:text-orange-200">
+            <span className="font-semibold">Se: </span>
+            <span>{CONDITION_LABELS[data.conditionField || "has_tag"] || "Condição"}</span>
+            {data.conditionValue &&
+              !["has_phone", "has_email", "is_follower"].includes(
+                data.conditionField || ""
+              ) && (
+                <span className="ml-1 font-mono font-semibold text-orange-700 dark:text-orange-300">
+                  &ldquo;{data.conditionValue}&rdquo;
+                </span>
+              )}
+          </div>
+
+          <div className="space-y-1.5 pt-0.5">
+            <div className="relative flex items-center justify-end pr-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-500/30">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                Sim (Se)
+              </span>
+              <Handle
+                id="true"
+                type="source"
+                position={Position.Right}
+                style={{ top: "50%", right: -14 }}
+                className="!h-3 !w-3 !border-2 !border-white !bg-emerald-500 dark:!border-[#0f1117] dark:!bg-emerald-400"
+              />
+            </div>
+            <div className="relative flex items-center justify-end pr-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700 ring-1 ring-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:ring-rose-500/30">
+                <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                Não (Senão)
+              </span>
+              <Handle
+                id="false"
+                type="source"
+                position={Position.Right}
+                style={{ top: "50%", right: -14 }}
+                className="!h-3 !w-3 !border-2 !border-white !bg-rose-500 dark:!border-[#0f1117] dark:!bg-rose-400"
+              />
+            </div>
+          </div>
+        </div>
       )}
 
       {data.buttons && data.buttons.length > 0 && (
@@ -225,11 +291,13 @@ export function EngajaFlowNode({ id, data, selected }: NodeProps<EngajaNodeType>
         </div>
       )}
 
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!h-2.5 !w-2.5 !border-2 !border-white !bg-indigo-500 dark:!border-[#131317] dark:!bg-indigo-400"
-      />
+      {data.kind !== "condition" && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          className="!h-2.5 !w-2.5 !border-2 !border-white !bg-indigo-500 dark:!border-[#131317] dark:!bg-indigo-400"
+        />
+      )}
     </div>
   );
 }

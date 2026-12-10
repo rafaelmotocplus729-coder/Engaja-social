@@ -147,11 +147,22 @@ export async function POST(request: NextRequest) {
         asString(convObj?.participantPicture) ||
         null;
 
+      const igProfile =
+        asRecord(senderObj?.instagramProfile) ||
+        asRecord(convObj?.instagramProfile) ||
+        asRecord(data.instagramProfile);
+      const isFollower =
+        typeof igProfile?.isFollower === "boolean" ? igProfile.isFollower : undefined;
+      const followerCount =
+        typeof igProfile?.followerCount === "number" ? igProfile.followerCount : undefined;
+
       let contact = await db.orm.public.Contact.where({
         externalId: participantId,
       }).first();
 
       if (!contact) {
+        const initialTags: string[] = [channel];
+        if (isFollower) initialTags.push("seguidor");
         contact = await db.orm.public.Contact.create({
           name,
           handle,
@@ -159,18 +170,35 @@ export async function POST(request: NextRequest) {
           channel,
           externalId: participantId,
           status: "lead",
-          tags: [channel],
-          customFieldsJson: "{}",
+          tags: initialTags,
+          customFieldsJson: JSON.stringify({
+            ...(isFollower !== undefined ? { isFollower } : {}),
+            ...(followerCount !== undefined ? { followerCount } : {}),
+          }),
           automationPaused: false,
-          leadScore: 60,
+          leadScore: isFollower ? 75 : 60,
           lastInteraction: new Date(),
         });
       } else {
+        let nextCustomFieldsJson = contact.customFieldsJson;
+        if (isFollower !== undefined || followerCount !== undefined) {
+          try {
+            const prev = JSON.parse(contact.customFieldsJson || "{}") as Record<string, unknown>;
+            nextCustomFieldsJson = JSON.stringify({
+              ...prev,
+              ...(isFollower !== undefined ? { isFollower } : {}),
+              ...(followerCount !== undefined ? { followerCount } : {}),
+            });
+          } catch {
+            // keep existing customFieldsJson
+          }
+        }
         contact =
           (await db.orm.public.Contact.where({ id: contact.id }).update({
             name,
             handle,
             ...(avatarUrl ? { avatarUrl } : {}),
+            customFieldsJson: nextCustomFieldsJson,
             lastInteraction: new Date(),
           })) || contact;
       }

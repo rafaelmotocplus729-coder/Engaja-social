@@ -36,6 +36,7 @@ import {
   AlertCircle,
   GitBranch,
   RefreshCw,
+  Search,
 } from "lucide-react";
 import { useEngaja } from "@/context/engaja-context";
 import { useTheme } from "@/components/theme-provider";
@@ -53,20 +54,98 @@ import { cn } from "@/lib/utils";
 
 const nodeTypes = { engajaNode: EngajaFlowNode };
 
+type BlockGroup = "conteudo" | "logica" | "integracoes";
+
 const BLOCK_PALETTE: {
   kind: FlowNodeKind;
   label: string;
+  description: string;
+  group: BlockGroup;
+  badgeClass: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { kind: "message", label: "Mensagem", icon: MessageSquare },
-  { kind: "buttons", label: "Botões e Links", icon: MousePointerClick },
-  { kind: "collect", label: "Capturar Dados", icon: UserCheck },
-  { kind: "tag", label: "Aplicar Etiqueta", icon: Tag },
-  { kind: "condition", label: "Condição (Se/Senão)", icon: GitBranch },
-  { kind: "delay", label: "Aguardar Tempo", icon: Clock },
-  { kind: "ai_agent", label: "Assistente IA", icon: Sparkles },
-  { kind: "webhook", label: "Integração Externa", icon: Link2 },
+  {
+    kind: "message",
+    label: "Mensagem",
+    description: "Enviar texto no Direct ou chat",
+    group: "conteudo",
+    badgeClass: "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300",
+    icon: MessageSquare,
+  },
+  {
+    kind: "buttons",
+    label: "Botões e Links",
+    description: "Cartão com botões e links rastreados",
+    group: "conteudo",
+    badgeClass: "bg-violet-50 text-violet-600 dark:bg-violet-500/15 dark:text-violet-300",
+    icon: MousePointerClick,
+  },
+  {
+    kind: "collect",
+    label: "Capturar Dados",
+    description: "Pedir e salvar WhatsApp, e-mail ou nome",
+    group: "conteudo",
+    badgeClass: "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300",
+    icon: UserCheck,
+  },
+  {
+    kind: "condition",
+    label: "Condição (Se/Senão)",
+    description: "Ramificar fluxo em Sim ou Não",
+    group: "logica",
+    badgeClass: "bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-300",
+    icon: GitBranch,
+  },
+  {
+    kind: "delay",
+    label: "Aguardar Tempo",
+    description: "Pausa em segundos ou minutos",
+    group: "logica",
+    badgeClass: "bg-sky-50 text-sky-600 dark:bg-sky-500/15 dark:text-sky-300",
+    icon: Clock,
+  },
+  {
+    kind: "tag",
+    label: "Aplicar Etiqueta",
+    description: "Adicionar tag no CRM do contato",
+    group: "logica",
+    badgeClass: "bg-pink-50 text-pink-600 dark:bg-pink-500/15 dark:text-pink-300",
+    icon: Tag,
+  },
+  {
+    kind: "ai_agent",
+    label: "Assistente IA",
+    description: "Resposta inteligente com contexto",
+    group: "integracoes",
+    badgeClass: "bg-fuchsia-50 text-fuchsia-600 dark:bg-fuchsia-500/15 dark:text-fuchsia-300",
+    icon: Sparkles,
+  },
+  {
+    kind: "webhook",
+    label: "Integração Externa",
+    description: "Disparar webhook ou API externa",
+    group: "integracoes",
+    badgeClass: "bg-zinc-100 text-zinc-700 dark:bg-white/10 dark:text-zinc-300",
+    icon: Link2,
+  },
 ];
+
+const BLOCK_GROUPS: { key: BlockGroup; title: string }[] = [
+  { key: "conteudo", title: "Conteúdo & Coleta" },
+  { key: "logica", title: "Lógica & Tempo" },
+  { key: "integracoes", title: "IA & Integrações" },
+];
+
+const TRIGGER_SHORT_LABELS: Record<TriggerType, string> = {
+  ig_comment: "Comentário",
+  ig_story_reply: "Story",
+  ig_story_mention: "Menção",
+  ig_live_comment: "Live",
+  ig_dm: "Direct",
+  wa_message: "WhatsApp",
+  wa_template: "WA Modelo",
+  msg_keyword: "Messenger",
+};
 
 const WEBHOOK_VARIABLES = [
   "{{contact.name}}",
@@ -162,15 +241,38 @@ function FlowBuilderBody({
     }
   }, []);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [flowSearch, setFlowSearch] = useState("");
   const [testingFlow, setTestingFlow] = useState(false);
   const [testModalOpen, setTestModalOpen] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
   const [testTrace, setTestTrace] = useState<(TestTraceStep | string)[]>([]);
   const nodeCounterRef = useRef(0);
 
+  const filteredFlows = useMemo(() => {
+    const q = flowSearch.trim().toLowerCase();
+    if (!q) return flows;
+    return flows.filter((f) => f.name.toLowerCase().includes(q));
+  }, [flows, flowSearch]);
+
   const onConnect = useCallback(
-    (params: Connection) =>
-      setEdges((eds) => addEdge({ ...params, animated: true }, eds)),
+    (params: Connection) => {
+      const isTrueBranch = params.sourceHandle === "true";
+      const isFalseBranch = params.sourceHandle === "false";
+      const branchExtras = isTrueBranch
+        ? {
+            label: "Sim",
+            style: { stroke: "#10b981", strokeWidth: 2 },
+            labelStyle: { fill: "#059669", fontWeight: 600, fontSize: 10 },
+          }
+        : isFalseBranch
+        ? {
+            label: "Não",
+            style: { stroke: "#f43f5e", strokeWidth: 2 },
+            labelStyle: { fill: "#e11d48", fontWeight: 600, fontSize: 10 },
+          }
+        : {};
+      setEdges((eds) => addEdge({ ...params, animated: true, ...branchExtras }, eds));
+    },
     [setEdges]
   );
 
@@ -272,6 +374,10 @@ function FlowBuilderBody({
         id: e.id,
         source: e.source,
         target: e.target,
+        ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
+        ...(e.targetHandle ? { targetHandle: e.targetHandle } : {}),
+        ...(typeof e.label === "string" ? { label: e.label } : {}),
+        ...(e.style ? { style: e.style as Record<string, string | number> } : {}),
         animated: e.animated,
       })),
     });
@@ -301,6 +407,8 @@ function FlowBuilderBody({
             id: e.id,
             source: e.source,
             target: e.target,
+            ...(e.sourceHandle ? { sourceHandle: e.sourceHandle } : {}),
+            ...(e.targetHandle ? { targetHandle: e.targetHandle } : {}),
             animated: e.animated,
           })),
         }),
@@ -492,44 +600,76 @@ function FlowBuilderBody({
       {/* 3-Column Builder */}
       <div className="flex flex-1 overflow-hidden">
         {/* Left: Flows & Blocks */}
-        <div className="flex w-64 shrink-0 flex-col border-r border-zinc-200/80 bg-white dark:border-white/[0.07] dark:bg-[#0c0e14]">
-          <div className="border-b border-zinc-200 p-3 dark:border-white/[0.08]">
-            <div className="flex items-center justify-between">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                Seus Fluxos ({flows.length})
-              </p>
-              {missingIgCount > 0 && (
+        <div className="flex w-72 shrink-0 flex-col border-r border-zinc-200/80 bg-white dark:border-white/[0.07] dark:bg-[#0c0e14]">
+          <div className="border-b border-zinc-200/80 p-3 dark:border-white/[0.08]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  Seus Fluxos
+                </p>
+                <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-semibold text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300">
+                  {flows.length}
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                {missingIgCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPresetsOpen(true)}
+                    title="Escolher um modelo pronto para adicionar"
+                    className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 transition hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-500/15"
+                  >
+                    + Modelo
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => setPresetsOpen(true)}
-                  title="Escolher um modelo pronto para adicionar"
-                  className="text-[10px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                  onClick={onNewFlow}
+                  title="Criar novo fluxo"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-zinc-200 bg-zinc-50 text-zinc-600 transition hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-600 dark:border-white/[0.1] dark:bg-white/[0.04] dark:text-zinc-300 dark:hover:bg-white/[0.08]"
                 >
-                  + Escolher modelo
+                  <Plus className="h-3.5 w-3.5" />
                 </button>
-              )}
+              </div>
             </div>
-            <div className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+
+            {flows.length > 4 && (
+              <div className="relative mt-2">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-400" />
+                <input
+                  type="text"
+                  value={flowSearch}
+                  onChange={(e) => setFlowSearch(e.target.value)}
+                  placeholder="Buscar fluxo..."
+                  className="w-full rounded-lg border border-zinc-200 bg-zinc-50 py-1.5 pl-7 pr-2.5 text-[11px] text-zinc-800 placeholder:text-zinc-400 focus:border-indigo-500 focus:bg-white focus:outline-none dark:border-white/[0.08] dark:bg-black/30 dark:text-zinc-200"
+                />
+              </div>
+            )}
+
+            <div className="mt-2.5 max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
               {isLoading && flows.length === 0 ? (
                 <div className="space-y-1.5">
                   {[1, 2].map((i) => (
                     <div
                       key={i}
-                      className="h-8 animate-pulse rounded-lg bg-zinc-100 dark:bg-white/[0.04]"
+                      className="h-12 animate-pulse rounded-xl bg-zinc-100 dark:bg-white/[0.04]"
                     />
                   ))}
                 </div>
-              ) : flows.length > 0 ? (
-                flows.map((f) => {
+              ) : filteredFlows.length > 0 ? (
+                filteredFlows.map((f) => {
                   const isConfirming = confirmDeleteId === f.id;
+                  const isSelected = f.id === activeFlow?.id;
+                  const triggerLabel =
+                    TRIGGER_SHORT_LABELS[f.triggerType] || f.triggerType;
                   return (
                     <div
                       key={f.id}
                       className={cn(
-                        "group flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition",
-                        f.id === activeFlow?.id
-                          ? "bg-indigo-50 text-indigo-700 ring-1 ring-indigo-200 dark:bg-indigo-500/15 dark:text-white dark:ring-indigo-500/30"
-                          : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-zinc-200"
+                        "group flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs transition",
+                        isSelected
+                          ? "border-indigo-200 bg-indigo-50/80 text-indigo-900 shadow-xs dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-white"
+                          : "border-transparent bg-zinc-50/60 text-zinc-700 hover:border-zinc-200 hover:bg-zinc-100/80 dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:border-white/[0.08] dark:hover:bg-white/[0.05]"
                       )}
                     >
                       <button
@@ -538,17 +678,35 @@ function FlowBuilderBody({
                           setConfirmDeleteId(null);
                           onSelectFlow(f.id);
                         }}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        title={f.name}
+                        className="min-w-0 flex-1 text-left"
                       >
-                        <span
-                          className={cn(
-                            "h-2 w-2 shrink-0 rounded-full",
-                            f.active
-                              ? "bg-emerald-500 dark:bg-emerald-400"
-                              : "bg-zinc-300 dark:bg-zinc-600"
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={cn(
+                              "h-2 w-2 shrink-0 rounded-full",
+                              f.active
+                                ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)] dark:bg-emerald-400"
+                                : "bg-zinc-300 dark:bg-zinc-600"
+                            )}
+                          />
+                          <span className="truncate font-semibold">{f.name}</span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 pl-4 text-[10px] text-zinc-500 dark:text-zinc-400">
+                          <span className="rounded bg-white/80 px-1.5 py-0.2 font-medium text-zinc-600 ring-1 ring-zinc-200/70 dark:bg-white/[0.06] dark:text-zinc-300 dark:ring-white/[0.08]">
+                            {triggerLabel}
+                          </span>
+                          <span>·</span>
+                          <span>{f.executions} exec.</span>
+                          {f.active && (
+                            <>
+                              <span>·</span>
+                              <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                                Ativo
+                              </span>
+                            </>
                           )}
-                        />
-                        <span className="truncate font-medium">{f.name}</span>
+                        </div>
                       </button>
 
                       {isConfirming ? (
@@ -578,7 +736,7 @@ function FlowBuilderBody({
                           type="button"
                           onClick={() => setConfirmDeleteId(f.id)}
                           title="Excluir fluxo"
-                          className="shrink-0 rounded p-1 text-zinc-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 dark:hover:bg-red-500/15 dark:hover:text-red-400"
+                          className="shrink-0 rounded-md p-1 text-zinc-400 opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100 dark:hover:bg-red-500/15 dark:hover:text-red-400"
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
@@ -587,8 +745,8 @@ function FlowBuilderBody({
                   );
                 })
               ) : (
-                <p className="py-2 text-xs text-zinc-500">
-                  Nenhum fluxo criado ainda.
+                <p className="py-3 text-center text-xs text-zinc-500">
+                  {flowSearch ? "Nenhum fluxo encontrado." : "Nenhum fluxo criado ainda."}
                 </p>
               )}
             </div>
@@ -598,21 +756,65 @@ function FlowBuilderBody({
             <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
               Adicionar Bloco
             </p>
-            <div className="mt-2 space-y-1.5">
-              {BLOCK_PALETTE.map((blk) => {
-                const Icon = blk.icon;
+            <div className="mt-2.5 space-y-3.5">
+              {BLOCK_GROUPS.map((grp) => {
+                const items = BLOCK_PALETTE.filter((b) => b.group === grp.key);
                 return (
-                  <button
-                    key={blk.kind}
-                    onClick={() => addBlock(blk.kind, blk.label)}
-                    disabled={!activeFlow}
-                    className="flex w-full items-center gap-2.5 rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-left text-xs text-zinc-700 transition hover:border-indigo-300 hover:bg-indigo-50/60 disabled:opacity-40 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-zinc-300 dark:hover:border-indigo-500/40 dark:hover:bg-white/[0.05]"
-                  >
-                    <Icon className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
-                    <span>{blk.label}</span>
-                  </button>
+                  <div key={grp.key}>
+                    <p className="mb-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                      {grp.title}
+                    </p>
+                    <div className="space-y-1.5">
+                      {items.map((blk) => {
+                        const Icon = blk.icon;
+                        return (
+                          <button
+                            key={blk.kind}
+                            onClick={() => addBlock(blk.kind, blk.label)}
+                            disabled={!activeFlow}
+                            className="group flex w-full items-center gap-2.5 rounded-xl border border-zinc-200/90 bg-zinc-50/70 px-2.5 py-2 text-left transition hover:border-indigo-300 hover:bg-indigo-50/60 disabled:opacity-40 dark:border-white/[0.06] dark:bg-white/[0.02] dark:hover:border-indigo-500/40 dark:hover:bg-white/[0.05]"
+                          >
+                            <div
+                              className={cn(
+                                "flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition group-hover:scale-105",
+                                blk.badgeClass
+                              )}
+                            >
+                              <Icon className="h-3.5 w-3.5" />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-medium text-zinc-800 dark:text-zinc-200">
+                                {blk.label}
+                              </p>
+                              <p className="truncate text-[10px] text-zinc-500 dark:text-zinc-400">
+                                {blk.description}
+                              </p>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               })}
+            </div>
+
+            <div className="mt-4 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-2.5 dark:border-white/[0.06] dark:bg-white/[0.02]">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                Variáveis disponíveis
+              </p>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {["{{contact.name}}", "{{contact.handle}}", "{{message}}"].map(
+                  (v) => (
+                    <code
+                      key={v}
+                      className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-indigo-600 ring-1 ring-zinc-200/80 dark:bg-black/40 dark:text-indigo-300 dark:ring-white/[0.08]"
+                    >
+                      {v}
+                    </code>
+                  )
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -1142,45 +1344,83 @@ function FlowBuilderBody({
                 </div>
               )}
 
-              {selectedNode.data.kind === "condition" && (
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
-                      Regra da condição (Se verdadeiro, continua)
-                    </label>
-                    <select
-                      value={selectedNode.data.conditionField || "has_tag"}
-                      onChange={(e) =>
-                        updateSelectedNodeData({
-                          conditionField: e.target.value as
-                            | "has_tag"
-                            | "channel_equals"
-                            | "message_contains",
-                        })
-                      }
-                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
-                    >
-                      <option value="has_tag">Contato possui a etiqueta</option>
-                      <option value="channel_equals">Canal é igual a</option>
-                      <option value="message_contains">Mensagem contém o texto</option>
-                    </select>
+              {selectedNode.data.kind === "condition" && (() => {
+                const condField = selectedNode.data.conditionField || "has_tag";
+                const needsValue = !["has_phone", "has_email", "is_follower"].includes(
+                  condField
+                );
+                return (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                        Regra da condição (Se / Senão)
+                      </label>
+                      <select
+                        value={condField}
+                        onChange={(e) =>
+                          updateSelectedNodeData({
+                            conditionField: e.target.value as FlowNodeData["conditionField"],
+                          })
+                        }
+                        className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                      >
+                        <option value="has_tag">Contato possui a etiqueta</option>
+                        <option value="not_has_tag">Contato NÃO possui a etiqueta</option>
+                        <option value="message_contains">Mensagem contém o texto</option>
+                        <option value="has_phone">Contato já tem WhatsApp/Telefone</option>
+                        <option value="has_email">Contato já tem E-mail</option>
+                        <option value="is_follower">Contato é seguidor no Instagram</option>
+                        <option value="channel_equals">Canal é igual a</option>
+                      </select>
+                    </div>
+
+                    {needsValue && (
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
+                          Valor esperado
+                        </label>
+                        <input
+                          type="text"
+                          value={selectedNode.data.conditionValue || ""}
+                          onChange={(e) =>
+                            updateSelectedNodeData({ conditionValue: e.target.value })
+                          }
+                          placeholder={
+                            condField === "channel_equals"
+                              ? "instagram, whatsapp ou messenger"
+                              : condField === "message_contains"
+                              ? "Ex: orçamento, preço, curso"
+                              : "Ex: vip, perserverança"
+                          }
+                          className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
+                        />
+                      </div>
+                    )}
+
+                    <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-2.5 text-[11px] dark:border-white/[0.08] dark:bg-white/[0.02]">
+                      <p className="font-semibold text-zinc-700 dark:text-zinc-300">
+                        Como conectar os ramos:
+                      </p>
+                      <div className="mt-1.5 space-y-1 text-zinc-600 dark:text-zinc-400">
+                        <p className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                          <span>
+                            <strong>Sim (Se):</strong> arraste da bolinha verde para o
+                            próximo bloco quando verdadeiro.
+                          </span>
+                        </p>
+                        <p className="flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-rose-500" />
+                          <span>
+                            <strong>Não (Senão):</strong> arraste da bolinha vermelha
+                            para o caminho alternativo.
+                          </span>
+                        </p>
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-400">
-                      Valor esperado
-                    </label>
-                    <input
-                      type="text"
-                      value={selectedNode.data.conditionValue || ""}
-                      onChange={(e) =>
-                        updateSelectedNodeData({ conditionValue: e.target.value })
-                      }
-                      placeholder="Ex: vip, instagram, orçamento"
-                      className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:border-indigo-500 focus:outline-none dark:border-white/[0.1] dark:bg-black/40 dark:text-white"
-                    />
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {selectedNode.data.kind === "delay" && (
                 <div className="space-y-3">
